@@ -7,9 +7,9 @@ import json
 
 def register(sub):
     w = sub.add_parser("worker", help="run a worker daemon")
-    w.add_argument("role", choices=["server", "m1"])
+    w.add_argument("role", choices=["server", "m1", "all"])
     w.add_argument("--once", action="store_true")
-    w.set_defaults(fn=lambda a: __import__("clipping.worker", fromlist=["loop"]).loop(a.role, once=a.once))
+    w.set_defaults(fn=_worker)
 
     dsh = sub.add_parser("dashboard", help="dashboard (doc 23)")
     dsh.add_argument("action", choices=["serve", "create-owner"])
@@ -55,6 +55,28 @@ def register(sub):
     r.add_argument("action", choices=["poll", "rank", "show"])
     r.add_argument("--language")
     r.set_defaults(fn=_radar)
+
+
+def _worker(a):
+    from clipping import worker
+
+    if a.role != "all":
+        return worker.loop(a.role, once=a.once)
+    # one host does everything (e.g. Railway, no MacBook): the renderer runs as a child process so a CPU-heavy
+    # encode never stalls recording/scheduling; it is restarted if it exits
+    import subprocess
+    import sys
+    import threading
+    import time
+
+    def renderer():
+        while True:
+            p = subprocess.Popen([sys.executable, "-m", "clipping.cli", "worker", "m1"])
+            p.wait()
+            time.sleep(5)
+
+    threading.Thread(target=renderer, daemon=True).start()
+    worker.loop("server", once=a.once)
 
 
 def _connect(a):
