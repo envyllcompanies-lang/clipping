@@ -21,6 +21,7 @@ say() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
 ask() { local prompt="$1" var; printf '%s' "$prompt" > "$TTY"; IFS= read -r var < "$TTY" || true; printf '%s' "$var"; }
 
 [ "$(uname -s)" = "Darwin" ] || { echo "This installer is for macOS."; exit 1; }
+UPDATE=0; [ -f "$LA/$LABEL.worker.plist" ] && UPDATE=1  # already installed: this run is an update, no questions
 
 # ---------- 1. Homebrew + packages ----------
 if ! command -v brew >/dev/null 2>&1 && [ ! -x /opt/homebrew/bin/brew ]; then
@@ -156,8 +157,11 @@ plist dashboard "<string>$DIR/.venv/bin/clip</string><string>dashboard</string><
 plist tunnel "$TUNNEL_CMD"
 plist awake "<string>/usr/bin/caffeinate</string><string>-ims</string>"
 
-if [ "$(ask $'\nAlso set the Mac to restart automatically after a power cut and never sleep on power? (needs your password) [Y/n]: ')" != "n" ]; then
-  sudo pmset -c sleep 0 disksleep 0 autorestart 1 < "$TTY" || true
+if [ "$UPDATE" = 0 ] && [ ! -f var/.pmset_asked ]; then  # asked once; updates never stop here
+  touch var/.pmset_asked
+  if [ "$(ask $'\nAlso set the Mac to restart automatically after a power cut and never sleep on power? (needs your password) [Y/n]: ')" != "n" ]; then
+    sudo pmset -c sleep 0 disksleep 0 autorestart 1 < "$TTY" || echo "Skipped. Run later: sudo pmset -c sleep 0 disksleep 0 autorestart 1"
+  fi
 fi
 
 # ---------- 7. Done ----------
@@ -175,8 +179,8 @@ echo "Register these callback URLs in each developer console:"
 for p in facebook threads tiktok snapchat; do echo "  $p:  ${BASE}/$p/callback"; done
 echo "  youtube:   (Desktop client: nothing to register; connect it from this Mac's browser)"
 echo
-echo "Connect accounts (log in first):"
-for p in youtube facebook instagram threads tiktok snapchat; do echo "  ${BASE}/connect/$p"; done
+echo "Connect accounts from this Mac (no login needed on http://127.0.0.1:8000):"
+for p in youtube facebook instagram threads tiktok snapchat; do echo "  http://127.0.0.1:8000/connect/$p"; done
 echo
 echo "Check it's running:  ~/clipping/scripts/mac-status.sh"
 echo "Keep the lid OPEN (macOS sleeps on lid close even with caffeinate) and the charger plugged in."

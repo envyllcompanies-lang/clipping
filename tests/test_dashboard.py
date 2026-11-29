@@ -108,3 +108,47 @@ def test_meta_data_deletion_callback(conn, client, monkeypatch):
 def test_totp_roundtrip():
     s = auth.new_totp_secret()
     assert auth.verify_totp(s, auth.totp(s))
+
+
+def _local(**kw):
+    from clipping.dashboard.app import app
+
+    return TestClient(app, base_url="http://127.0.0.1:8000", client=("127.0.0.1", 50123), **kw)
+
+
+def test_local_browser_needs_no_login(conn, tmp_data, monkeypatch):
+    monkeypatch.setenv("COOKIE_SECURE", "0")
+    auth.create_user(conn, "owner@example.com", "pw-long-enough", owner=True)
+    c = _local()
+    assert c.get("/accounts", follow_redirects=False).status_code == 200
+    r = c.post("/cmd/global_pause", headers={"Origin": "http://127.0.0.1:8000"}, follow_redirects=False)
+    assert r.status_code in (200, 303) and db.get_flag(conn, "global_pause") is True
+    lh = TestClient(c.app, base_url="http://localhost:8000", client=("127.0.0.1", 50124))
+    assert lh.get("/accounts", follow_redirects=False).status_code == 200
+
+
+def test_tunnel_requests_still_need_login(conn, tmp_data, monkeypatch):
+    monkeypatch.setenv("COOKIE_SECURE", "0")
+    from clipping.dashboard.app import app
+
+    # cloudflared connects from 127.0.0.1 too: its Host and Cloudflare headers must keep auth on
+    tun = TestClient(app, base_url="https://abc.trycloudflare.com", client=("127.0.0.1", 50125))
+    assert tun.get("/accounts", follow_redirects=False).status_code == 303
+    spoof = _local()
+    for h in ({"Cf-Connecting-Ip": "203.0.113.9"}, {"Cf-Ray": "8abc"}, {"X-Forwarded-For": "203.0.113.9"}):
+        assert spoof.get("/accounts", headers=h, follow_redirects=False).status_code == 303
+    remote = TestClient(app, base_url="http://127.0.0.1:8000", client=("203.0.113.9", 4000))
+    assert remote.get("/accounts", follow_redirects=False).status_code == 303
+    # public routes stay open through the tunnel: callbacks (state-validated), policy pages, health
+    assert tun.get("/tiktok/callback?code=x&state=bad").status_code == 200
+    assert "expired or was tampered" in tun.get("/tiktok/callback?code=x&state=bad").text
+    assert tun.get("/privacy").status_code == 200 and tun.get("/healthz").status_code == 200
+
+
+def test_local_mode_refuses_cross_site_posts(conn, tmp_data, monkeypatch):
+    auth.create_user(conn, "owner@example.com", "pw-long-enough", owner=True)
+    c = _local()
+    r = c.post("/cmd/global_pause", headers={"Origin": "https://evil.example"}, follow_redirects=False)
+    assert r.status_code == 403 and not db.get_flag(conn, "global_pause")
+    monkeypatch.setenv("LOCAL_NO_LOGIN", "0")
+    assert c.get("/accounts", follow_redirects=False).status_code == 303

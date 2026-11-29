@@ -42,7 +42,49 @@ def conn():
         c.close()
 
 
+LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1", "[::1]"}
+PROXY_HEADERS = ("cf-connecting-ip", "cf-ray", "x-forwarded-for", "x-forwarded-host", "forwarded", "cdn-loop")
+
+
+def is_local(request: Request) -> bool:
+    """A browser on the Mac itself (http://127.0.0.1:8000): no login needed.
+
+    The Cloudflare Tunnel also connects from 127.0.0.1 (cloudflared runs on the Mac), so the client address alone
+    proves nothing. Tunnel traffic always carries Cloudflare's headers (Cf-Connecting-Ip, Cf-Ray, ...) and the
+    tunnel hostname, so a request counts as local only when the socket peer is loopback, the Host header is a
+    loopback name, and no proxy header is present. LOCAL_NO_LOGIN=0 turns it off."""
+    if settings.env("LOCAL_NO_LOGIN", "1") == "0":
+        return False
+    peer = request.client.host if request.client else ""
+    if peer not in ("127.0.0.1", "::1") or _host_name(request.headers.get("host", "")) not in LOCAL_HOSTS:
+        return False
+    return not any(h in request.headers for h in PROXY_HEADERS)
+
+
+def _host_name(host: str) -> str:
+    """'127.0.0.1:8000' -> '127.0.0.1', '[::1]:8000' -> '[::1]'."""
+    if host.startswith("["):
+        return host.split("]")[0] + "]"
+    return host.split(":")[0]
+
+
+def _same_origin_local(request: Request) -> bool:
+    """CSRF guard for the no-login mode: a web page elsewhere must not be able to post to http://127.0.0.1:8000."""
+    for h in ("origin", "referer"):
+        v = request.headers.get(h)
+        if v:
+            from urllib.parse import urlparse
+
+            return (urlparse(v).hostname or "") in LOCAL_HOSTS
+    return True  # no Origin/Referer: not a cross-site browser form (curl, the Mac itself)
+
+
 def current_user(request: Request, c=Depends(conn)) -> dict | None:
+    if is_local(request):
+        if request.method not in ("GET", "HEAD") and not _same_origin_local(request):
+            raise HTTPException(status_code=403, detail="Cross-site request refused")
+        uid = db.scalar(c, "SELECT id FROM app_user WHERE is_owner ORDER BY id LIMIT 1")
+        return {"id": uid or 0, "email": "local", "is_owner": True}
     uid = auth.unsign(request.cookies.get("session"))
     return db.one(c, "SELECT id, email, is_owner FROM app_user WHERE id=%s", uid) if uid else None
 
