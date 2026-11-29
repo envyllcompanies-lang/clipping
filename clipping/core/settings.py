@@ -40,7 +40,20 @@ load_dotenv()
 
 def env(name: str, default: str | None = None) -> str | None:
     v = os.environ.get(name)
+    if v == "auto" and name in ("PUBLIC_BASE", "PUBLIC_BASE_URL"):
+        v = _tunnel_url(name)
     return v if v not in (None, "") else default
+
+
+def _tunnel_url(name: str) -> str | None:
+    """A Cloudflare quick tunnel gets a new https://*.trycloudflare.com address each time it starts; the tunnel
+    wrapper (scripts/mac-tunnel.sh) writes it to var/public_url and PUBLIC_BASE=auto follows it."""
+    p = ROOT / "var" / "public_url"
+    try:
+        base = p.read_text().strip().rstrip("/")
+    except OSError:
+        return None
+    return f"{base}/public" if name == "PUBLIC_BASE_URL" else base
 
 
 def has(*names: str) -> bool:

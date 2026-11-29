@@ -22,6 +22,14 @@ Platform connectors, storage, the gate, the dashboard and provisioning are check
 | 6 Accounts and languages | done; **launch is English only** (other 9 languages `active: false`, opened when the doc 28 ranking justifies); the 6 English signups are yours |
 | 7 Analytics and autopilot | done: refits, bandits (layouts + text arms), digest, deploy files; a real week needs live accounts |
 
+## Running it (MacBook, 24/7)
+
+One command on the Mac: `bash -c "$(curl -fsSL https://raw.githubusercontent.com/envyllcompanies-lang/clipping/refs/heads/claude/gta6-clipping-auto-post-afpoki/scripts/mac-install.sh)"`.
+It installs Homebrew packages (Python 3.11, ffmpeg, Postgres 16, tesseract, cloudflared), clones to ~/clipping, asks for
+the secrets block once, migrates, creates the dashboard login, sets up a Cloudflare Tunnel (named on a Cloudflare
+domain, or a temporary quick tunnel), and installs launchd agents (worker, dashboard, tunnel, caffeinate) that start at
+login and restart on crash. Check with `~/clipping/scripts/mac-status.sh`. Re-running the command updates and restarts.
+
 ## Real-data datasets
 
 - `eval/datasets/viewer_clips/2026-11-18`: 8 GTA VI VODs (dvniel_play fr, xolixtwitch en, jefe en, cameliaaa92 fr,

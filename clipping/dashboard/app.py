@@ -752,6 +752,19 @@ def connect(
         return RedirectResponse("/login", status_code=303)
     from clipping.publish import oauth
 
+    if account_id is None and user["is_owner"]:  # owner link without an id: the active channel's account
+        from clipping.core import config
+        from clipping.produce import sync_channels
+
+        sync_channels(c)
+        keys = [ch["key"] for ch in config.channels().values() if ch.get("active", True)]
+        account_id = db.scalar(
+            c,
+            """SELECT a.id FROM account a JOIN channel ch ON ch.id=a.channel_id
+               WHERE ch.key = ANY(%s) AND a.platform=%s ORDER BY ch.key LIMIT 1""",
+            keys,
+            platform,
+        )
     url = oauth.authorize_url(c, platform, account_id, str(request.base_url).rstrip("/"), user["id"])
     return RedirectResponse(url, status_code=303)
 
