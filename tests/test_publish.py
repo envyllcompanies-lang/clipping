@@ -90,3 +90,53 @@ def test_framework_backoff_schedule(conn, tmp_data):
         states.append(framework.run_post(conn, pid, ads, t))
         t += dt.timedelta(hours=2)
     assert states[0] == "retry_wait" and states[-1] == "failed_permanent"
+
+
+def test_redirect_uri_overrides(monkeypatch):
+    monkeypatch.delenv("OAUTH_REDIRECT_TEMPLATE", raising=False)
+    monkeypatch.delenv("OAUTH_REDIRECT_YOUTUBE", raising=False)
+    monkeypatch.delenv("PUBLIC_BASE", raising=False)
+    assert oauth.redirect_uri("https://x.test", "tiktok") == "https://x.test/api/oauth/tiktok/callback"
+    monkeypatch.setenv("OAUTH_REDIRECT_TEMPLATE", "https://envyforged.com/{platform}/callback")
+    assert oauth.redirect_uri("", "tiktok") == "https://envyforged.com/tiktok/callback"
+    assert (
+        oauth.redirect_uri("", "instagram") == "https://envyforged.com/facebook/callback"
+    )  # IG via FB login
+    monkeypatch.setenv("OAUTH_REDIRECT_YOUTUBE", "http://127.0.0.1:8765")
+    assert oauth.redirect_uri("", "youtube") == "http://127.0.0.1:8765"
+
+
+def test_manual_connect_flow(conn, monkeypatch):
+    import httpx
+
+    from clipping.accounts import credentials
+    from clipping.core import db
+    from clipping.produce import sync_channels
+
+    monkeypatch.setenv("TIKTOK_CLIENT_KEY", "ck")
+    monkeypatch.setenv("TIKTOK_CLIENT_SECRET", "cs")
+    monkeypatch.setenv("OAUTH_REDIRECT_TEMPLATE", "https://envyforged.com/{platform}/callback")
+    sync_channels(conn)
+    acc = db.scalar(
+        conn,
+        "SELECT a.id FROM account a JOIN channel ch ON ch.id=a.channel_id WHERE ch.key='gta6-en' AND a.platform='tiktok'",
+    )
+    link = oauth.manual_link(conn, "tiktok", acc)
+    assert "client_key=ck" in link and "envyforged.com%2Ftiktok%2Fcallback" in link
+    state = dict(httpx.URL(link).params)["state"]
+
+    def handler(r):
+        if "oauth/token" in str(r.url):
+            assert b"code=abc" in r.content and b"envyforged.com" in r.content
+            return httpx.Response(
+                200, json={"access_token": "at", "refresh_token": "rt", "expires_in": 86400, "open_id": "o1"}
+            )
+        return httpx.Response(
+            200, json={"data": {"user": {"open_id": "o1", "username": "envygta", "display_name": "Envy"}}}
+        )
+
+    landed = f"https://envyforged.com/tiktok/callback?code=abc&state={state}"
+    res = oauth.finish_manual(conn, "tiktok", landed, httpx.MockTransport(handler))
+    assert res["ok"], res
+    assert credentials.load(conn, acc)["access_token"] == "at"
+    assert not oauth.finish_manual(conn, "tiktok", "https://envyforged.com/tiktok/callback")["ok"]

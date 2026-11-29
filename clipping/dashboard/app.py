@@ -757,6 +757,7 @@ def connect(
 
 
 @app.get("/api/oauth/{platform}/callback")
+@app.get("/{platform}/callback")  # short form registered with the platforms (OAUTH_REDIRECT_TEMPLATE)
 def oauth_callback(platform: str, request: Request, c=Depends(conn)):
     from clipping.publish import oauth
 

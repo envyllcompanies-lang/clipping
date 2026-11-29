@@ -36,6 +36,15 @@ def register(sub):
     rn.add_argument("--peak", type=float, help="moment peak (s into the window), if known")
     rn.set_defaults(fn=_run)
 
+    cn = sub.add_parser("connect", help="connect a platform account without the dashboard (copy-paste OAuth)")
+    cn.add_argument("action", choices=["link", "finish", "status"])
+    cn.add_argument(
+        "platform", nargs="?", choices=["youtube", "instagram", "facebook", "threads", "tiktok", "snapchat"]
+    )
+    cn.add_argument("url", nargs="?", help="finish: the full address the browser landed on after approving")
+    cn.add_argument("--channel", default="gta6-en")
+    cn.set_defaults(fn=_connect)
+
     st = sub.add_parser("style", help="style study (doc 13)")
     st.add_argument("action", choices=["study", "seed"])
     st.add_argument("name", nargs="?")
@@ -46,6 +55,40 @@ def register(sub):
     r.add_argument("action", choices=["poll", "rank", "show"])
     r.add_argument("--language")
     r.set_defaults(fn=_radar)
+
+
+def _connect(a):
+    from clipping.core import db
+    from clipping.produce import sync_channels
+    from clipping.publish import oauth
+
+    with db.connect() as c:
+        sync_channels(c)
+        if a.action == "status":
+            for r in db.all_(
+                c,
+                """SELECT a.platform, a.status, a.handle, a.token_ref IS NOT NULL connected FROM account a
+                   JOIN channel ch ON ch.id=a.channel_id WHERE ch.key=%s ORDER BY a.platform""",
+                a.channel,
+            ):
+                print(
+                    f"{r['platform']:10s} {'connected' if r['connected'] else 'not connected':14s} {r['handle'] or ''}"
+                )
+            return
+        acc = db.scalar(
+            c,
+            "SELECT a.id FROM account a JOIN channel ch ON ch.id=a.channel_id WHERE ch.key=%s AND a.platform=%s",
+            a.channel,
+            a.platform,
+        )
+        if acc is None:
+            raise SystemExit(f"no {a.platform} account row for channel {a.channel}")
+        if a.action == "link":
+            print(oauth.manual_link(c, a.platform, acc))
+        else:
+            res = oauth.finish_manual(c, a.platform, a.url or "")
+            c.commit()
+            print(res["message"])
 
 
 def _style(a):

@@ -86,7 +86,34 @@ def read_state(state: str) -> dict | None:
 
 
 def redirect_uri(base: str, platform: str) -> str:
-    return f"{settings.env('PUBLIC_BASE', base)}/api/oauth/{platform}/callback"
+    """The callback address registered with each platform. OAUTH_REDIRECT_<PLATFORM> wins (e.g. a Google Desktop
+    client's loopback http://127.0.0.1:8765), then OAUTH_REDIRECT_TEMPLATE (e.g. https://envyforged.com/{platform}/callback),
+    else the dashboard's own /api/oauth/<platform>/callback. Instagram connects through the Facebook login."""
+    key = "facebook" if platform == "instagram" else platform
+    override = settings.env(f"OAUTH_REDIRECT_{key.upper()}")
+    if override:
+        return override
+    tpl = settings.env("OAUTH_REDIRECT_TEMPLATE")
+    if tpl:
+        return tpl.format(base=settings.env("PUBLIC_BASE", base), platform=key)
+    return f"{settings.env('PUBLIC_BASE', base)}/api/oauth/{key}/callback"
+
+
+def manual_link(c, platform: str, account_id: int) -> str:
+    """Connect link for the copy-paste flow (no public dashboard yet): open it, approve, then paste the address the
+    browser lands on (even an error page) into `clip connect finish`."""
+    return authorize_url(c, platform, account_id, "", 0)
+
+
+def finish_manual(c, platform: str, landed_url: str, transport=None) -> dict:
+    """Exchange the code from the pasted landing address and store the token (same path as the dashboard callback)."""
+    q = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(landed_url.strip()).query))
+    if "code" not in q and "error" not in q:
+        return {
+            "ok": False,
+            "message": "That address has no ?code=... in it. Copy the full address bar after approving.",
+        }
+    return handle_callback(c, platform, q, "", transport)
 
 
 def client_creds(platform: str) -> tuple[str | None, str | None]:
