@@ -41,7 +41,11 @@ for _ in $(seq 1 30); do "$PG_BIN/pg_isready" -q -h localhost && break; sleep 1;
 # ---------- 2. Code ----------
 if [ -d "$DIR/.git" ]; then
   say "Updating ~/clipping"
-  git -C "$DIR" fetch -q origin "$BRANCH" && git -C "$DIR" checkout -q "$BRANCH" && git -C "$DIR" pull -q --ff-only origin "$BRANCH"
+  # The Mac never edits code, so match the branch exactly. reset --hard also replaces untracked files the
+  # backtester wrote locally (eval/reports/...) that a new commit adds; .env, var/ and .venv are untouched.
+  git -C "$DIR" fetch -q origin "$BRANCH"
+  git -C "$DIR" checkout -q -B "$BRANCH" "origin/$BRANCH"
+  git -C "$DIR" reset -q --hard "origin/$BRANCH"
 else
   say "Cloning the repo to ~/clipping"
   git clone -q --branch "$BRANCH" "$REPO" "$DIR"
