@@ -154,7 +154,16 @@ def stream_arrays(c: psycopg.Connection, stream_id: int) -> tuple[int, dict[str,
             from clipping.moments import analysis as moments
 
             sig["gameplay"], _ = moments.gameplay_score(full, react, evs)
-    return T, sig
+    # Every signal must be exactly T long for fusion; helpers that work at other rates or on very short streams
+    # can come back a few seconds off. Pad with NaN (= no evidence) or trim.
+    return T, {k: _fit(np.asarray(v, float), T) for k, v in sig.items()}
+
+
+def _fit(arr: np.ndarray, T: int) -> np.ndarray:
+    arr = arr.reshape(-1)
+    if len(arr) >= T:
+        return arr[:T]
+    return np.concatenate([arr, np.full(T - len(arr), np.nan)])
 
 
 def active_weights(c: psycopg.Connection, language: str | None) -> dict:

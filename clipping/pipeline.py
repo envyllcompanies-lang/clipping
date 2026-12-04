@@ -3,23 +3,31 @@ Each handler is idempotent and enqueues the next step with a dedupe key."""
 
 from __future__ import annotations
 
+import logging
+
 import psycopg
 
 from clipping.core import config, db, jobs
 from clipping.worker import handler, periodic
+
+log = logging.getLogger(__name__)
 
 
 @periodic("server", "heatmap_live", 120)
 def heatmap_live(c: psycopg.Connection) -> None:
     from clipping.heatmap import service
 
+    failed = []
     for r in db.all_(
         c, "SELECT id FROM stream WHERE status='recording' OR ended_at > now() - interval '2 hours'"
     ):
-        if db.get_flag(c, "pause_extract_server"):
-            service.score_stream(c, r["id"], request_windows=False)
-        else:
-            service.score_stream(c, r["id"])
+        try:  # one bad stream must not stop every other stream from being scored
+            service.score_stream(c, r["id"], request_windows=not db.get_flag(c, "pause_extract_server"))
+        except Exception:
+            log.exception("heatmap_live: stream %s failed", r["id"])
+            failed.append(r["id"])
+    if failed:
+        log.warning("heatmap_live: %d stream(s) failed: %s", len(failed), failed)
 
 
 @handler("server", "heatmap_rescore")

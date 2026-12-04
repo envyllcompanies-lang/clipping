@@ -118,3 +118,16 @@ def test_score_stream_from_recorded_segments(conn, tmp_data):
     assert db.scalar(conn, "SELECT count(*) FROM segment_feature") == 4
     service.score_stream(conn, sid)  # re-score: no duplicate moments
     assert db.scalar(conn, "SELECT count(*) FROM moment") == len(ids)
+
+
+def test_signals_are_fitted_to_stream_length_before_fusion():
+    import numpy as np
+
+    from clipping.heatmap import fusion
+    from clipping.heatmap.service import _fit
+
+    T = 1
+    sig = {"chat_velocity": _fit(np.zeros(1), T), "gameplay": _fit(np.arange(6.0), T), "voice": _fit(np.array([]), 3)}
+    assert len(sig["gameplay"]) == 1 and len(sig["voice"]) == 3 and np.isnan(sig["voice"]).all()
+    out = fusion.fuse({k: v for k, v in sig.items() if k != "voice"}, {"chat_velocity": 1, "gameplay": 1}, 1)
+    assert out.shape == (1,)
