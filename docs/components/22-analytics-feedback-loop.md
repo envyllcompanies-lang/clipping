@@ -65,3 +65,11 @@ Auto-generated summary (in the dashboard and optionally emailed): top 10 clips, 
 ## Open questions
 
 - [ ] Minimum data before trusting refits (start: 200 posts per platform).
+
+
+## Early-retention weighting (added 2026-12, see docs/research/clipper-due-diligence-2026-12.md)
+
+Shorts feeds decide reach on the first seconds: YouTube reports "viewed vs swiped away", and percent viewed above 100%
+means rewatches. Where a platform exposes them, performance becomes 0.4 × relative views + 0.3 × relative viewed-rate
+(1 − swipe-away) + 0.3 × relative percent viewed (rewatches count above 100%). Where only views exist, the current
+formula stands. These scores feed the layout, text-mode, hook and length bandits the same way as today.
