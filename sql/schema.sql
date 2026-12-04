@@ -336,3 +336,9 @@ ALTER TABLE segment_feature ADD COLUMN IF NOT EXISTS extra jsonb;
 
 -- doc 07/31 "music is the subject": keep the song, route by platform; claims tracked per platform (22)
 ALTER TABLE clip ADD COLUMN IF NOT EXISTS music_subject boolean NOT NULL DEFAULT false;
+
+-- Browser hand-off: clips posted by hand through a platform's own website (dashboard/handoff.py)
+CREATE TABLE IF NOT EXISTS handoff_post (
+  clip_version_id int NOT NULL REFERENCES clip_version(id), platform text NOT NULL, url text,
+  posted_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (clip_version_id, platform)
+);

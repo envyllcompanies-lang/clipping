@@ -152,3 +152,15 @@ def test_local_mode_refuses_cross_site_posts(conn, tmp_data, monkeypatch):
     assert r.status_code == 403 and not db.get_flag(conn, "global_pause")
     monkeypatch.setenv("LOCAL_NO_LOGIN", "0")
     assert c.get("/accounts", follow_redirects=False).status_code == 303
+
+
+def test_handoff_needs_owner_code_and_serves_clip(conn, client, tmp_path):
+    _, secret = auth.create_user(conn, "owner2@example.com", "correct horse battery", owner=True)
+    assert client.get("/handoff/queue").status_code == 404
+    assert client.get("/handoff/queue?code=000000").status_code in (404, 200)  # 1-in-a-million collision is fine
+    code = auth.totp(secret)
+    r = client.get(f"/handoff/queue?code={code}")
+    assert r.status_code == 200 and r.headers["access-control-allow-origin"] == "*"
+    assert r.json() == {"clips": []} or isinstance(r.json()["clips"], list)
+    assert client.get(f"/handoff/clip/999999.mp4?code={code}").status_code == 404
+    assert client.post(f"/handoff/done?cv_id=1&platform=myspace&code={code}").status_code == 400

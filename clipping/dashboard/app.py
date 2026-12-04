@@ -840,3 +840,9 @@ def healthz():
 
 
 _ = base64
+
+
+# Browser hand-off for posting by hand through the platforms' own websites (see handoff.py)
+from clipping.dashboard import handoff  # noqa: E402
+
+handoff.register(app, conn)
