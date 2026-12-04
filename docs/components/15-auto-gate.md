@@ -54,3 +54,11 @@ Since April 30, 2026, Instagram treats accounts as aggregators when most posts i
 ## Open questions
 
 - [ ] Starting score floor per channel (set after the first week of data).
+
+
+## Opening-frame check (added 2026-12, see docs/research/clipper-due-diligence-2026-12.md)
+
+The first second decides whether the feed keeps showing a short, so the gate also checks the opening second of every
+rendered version: fail (rebuild with the next start candidate) if the first 1.0 s is mostly black or frozen, or is a
+loading screen, pause/map/menu screen or HUD-only frame (game-event and HUD detectors from 08), or has no speech and no
+on-screen change. Backtest (30): share of rendered versions whose first second is "active" must not drop.
