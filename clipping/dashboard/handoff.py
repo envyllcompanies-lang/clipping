@@ -23,7 +23,13 @@ CORS = {"Access-Control-Allow-Origin": "*", "Cache-Control": "no-store"}
 SKIP = ("rejected", "pulled", "planned", "needs_rebuild", "needs_rerender", "deleted")
 
 
+DDL = """CREATE TABLE IF NOT EXISTS handoff_post (
+  clip_version_id int NOT NULL REFERENCES clip_version(id), platform text NOT NULL, url text,
+  posted_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (clip_version_id, platform))"""
+
+
 def _check(c, code: str) -> None:
+    c.execute(DDL)  # also in sql/schema.sql; here so a restart without `clip db migrate` still works
     code = (code or "").strip()
     if not code.isdigit():
         raise HTTPException(404)
