@@ -43,9 +43,12 @@ if [ -d "$DIR/.git" ]; then
   say "Updating ~/clipping"
   # The Mac never edits code, so match the branch exactly. reset --hard also replaces untracked files the
   # backtester wrote locally (eval/reports/...) that a new commit adds; .env, var/ and .venv are untouched.
+  # Keep what the system learned and cached into config/games/*.yaml (Twitch ids, HUD profiles) across the reset.
+  KEEP="$(mktemp -d)"; cp -p "$DIR"/config/games/*.yaml "$KEEP"/ 2>/dev/null || true
   git -C "$DIR" fetch -q origin "$BRANCH"
-  git -C "$DIR" checkout -q -B "$BRANCH" "origin/$BRANCH"
+  git -C "$DIR" checkout -q -f -B "$BRANCH" "origin/$BRANCH"
   git -C "$DIR" reset -q --hard "origin/$BRANCH"
+  cp -p "$KEEP"/*.yaml "$DIR"/config/games/ 2>/dev/null || true; rm -rf "$KEEP"
 else
   say "Cloning the repo to ~/clipping"
   git clone -q --branch "$BRANCH" "$REPO" "$DIR"
