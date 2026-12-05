@@ -157,7 +157,9 @@ plist() {  # plist NAME "<string>arg</string>..."
 </dict></plist>
 PL
   launchctl bootout "gui/$(id -u)/$LABEL.$name" 2>/dev/null || true
-  launchctl bootstrap "gui/$(id -u)" "$f"
+  # bootout returns before the old job is gone; bootstrapping too early fails with "5: Input/output error"
+  for _ in $(seq 40); do launchctl print "gui/$(id -u)/$LABEL.$name" >/dev/null 2>&1 || break; sleep 0.25; done
+  launchctl bootstrap "gui/$(id -u)" "$f" 2>/dev/null || { sleep 3; launchctl bootstrap "gui/$(id -u)" "$f"; }
 }
 plist worker "<string>$DIR/.venv/bin/clip</string><string>worker</string><string>all</string>"
 plist dashboard "<string>$DIR/.venv/bin/clip</string><string>dashboard</string><string>serve</string><string>--host</string><string>127.0.0.1</string><string>--port</string><string>8000</string>"
