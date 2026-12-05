@@ -40,7 +40,7 @@ storage:
   managed: [recordings, windows, work, renders, public]
   sweep_interval_s: 300
   max_age_h: {segment: 3, window: 48, work: 6, render: 72, public: 24, thumbnail: 2160, log: 336}
-  guard_m1_gb: {normal: 25, pause: 10, purge: 5}
+  guard_m1_gb: {normal: 15, pause: 8, purge: 4}   # MacBook with ~20 GB free; segments age out after 3 h
   guard_server_pct: {normal: 20, pause: 10, purge: 5}
 ingest:
   trend_top_share: 0.10
