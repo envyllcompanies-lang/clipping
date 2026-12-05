@@ -497,7 +497,7 @@ def _first_page(pages: list[dict], platform: str) -> tuple[bool | str, object]:
             continue
         return True, {"id": ig.get("id") if platform == "instagram" else pg["id"], "page_token": pg.get("access_token")}
     what = "an Instagram business account linked to a Page" if platform == "instagram" else "a Facebook Page"
-    return f"No {what} was shared. Reconnect and tick the Page (and its Instagram account).", None
+    return f"Meta didn't share {what}. Reconnect and tick the Page (and its Instagram account).", None
 
 
 def connect_check(c, account_id: int, platform: str, ident: dict) -> tuple[bool | str, object]:
