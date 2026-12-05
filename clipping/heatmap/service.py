@@ -290,7 +290,10 @@ def refit(c: psycopg.Connection, holdout_frac: float = 0.3, min_streams: int = 6
     k = max(1, int(len(sids) * holdout_frac))
     train, hold = sids[:-k], sids[-k:]
     names = [n for n in config.settings()["heatmap"]["weights"] if n != "viewer_clips"]
-    X = np.vstack([learn.design(data[s][0], names) for s in train if all(n in data[s][0] for n in names)])
+    usable = [s for s in train if all(n in data[s][0] for n in names)]
+    if len(usable) < max(1, min_streams // 2):  # streams missing a signal can't train; wait for more data
+        return None
+    X = np.vstack([learn.design(data[s][0], names) for s in usable])
     y = np.concatenate(
         [
             learn.labels_from_clips(data[s][1], data[s][2])

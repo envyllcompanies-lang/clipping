@@ -489,6 +489,17 @@ def purge_codes(c) -> int:
 
 
 # ---------------- connect check ----------------
+def _first_page(pages: list[dict], platform: str) -> tuple[bool | str, object]:
+    """No slot to match against: take the Page (Facebook) or the Page's Instagram business account (Instagram)."""
+    for pg in pages:
+        ig = pg.get("instagram_business_account") or {}
+        if platform == "instagram" and not ig.get("id"):
+            continue
+        return True, {"id": ig.get("id") if platform == "instagram" else pg["id"], "page_token": pg.get("access_token")}
+    what = "an Instagram business account linked to a Page" if platform == "instagram" else "a Facebook Page"
+    return f"No {what} was shared. Reconnect and tick the Page (and its Instagram account).", None
+
+
 def connect_check(c, account_id: int, platform: str, ident: dict) -> tuple[bool | str, object]:
     """The connected account's handle must match this slot's planned/recorded handle and carry its language code.
     Returns (True, platform_id) or (message, None)."""
@@ -497,8 +508,10 @@ def connect_check(c, account_id: int, platform: str, ident: dict) -> tuple[bool 
     )
     code = (acc["key"] or "").split("-")[-1]
     slot = db.one(c, "SELECT * FROM account_slot WHERE code=%s AND platform=%s", code, platform)
-    if not slot:
-        return True, ident.get("id")  # self-serve users (audit flow) have no slot
+    if not slot:  # self-serve users (audit flow) and channels without a provisioning slot
+        if platform in ("facebook", "instagram"):
+            return _first_page(ident.get("pages", []), platform)
+        return True, ident.get("id")
     if platform in ("facebook", "instagram"):
         pages = ident.get("pages", [])
         want = {slot["handle_final"], slot["handle_planned"]} - {None}
