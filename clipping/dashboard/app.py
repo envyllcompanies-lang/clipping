@@ -638,7 +638,7 @@ def fallback(c=Depends(conn), user=Depends(owner)):
 def storage(c=Depends(conn), user=Depends(owner)):
     from clipping.storage import files
 
-    rows = [[r["kind"], r["n"], f"{r['bytes'] / 1e9:.2f} GB"] for r in files.usage_by_kind(c)]
+    rows = [[r["kind"], r["n"], f"{float(r['bytes'] or 0) / 1e9:.2f} GB"] for r in files.usage_by_kind(c)]
     disk = [db.get_flag(c, f"disk_level_{r}") or {} for r in ("server", "m1")]
     extra = (
         f'<div class="card"><p>Server: {disk[0].get("free_gb", "?")} GB free ({disk[0].get("level", "?")}) · '
