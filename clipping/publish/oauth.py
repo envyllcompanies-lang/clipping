@@ -7,6 +7,7 @@ import datetime as dt
 import hashlib
 import hmac
 import json
+import logging
 import secrets
 import time
 import urllib.parse
@@ -14,6 +15,8 @@ import urllib.parse
 import httpx
 
 from clipping.core import db, settings
+
+log = logging.getLogger(__name__)
 
 PROVIDERS = {
     "youtube": {
@@ -156,6 +159,37 @@ def exchange(platform: str, code: str, base: str, transport=None) -> dict:
     return r.json()
 
 
+def long_lived(platform: str, token: dict, transport=None) -> dict:
+    """Meta's code exchange gives ~1 h tokens. Swap them for long-lived ones (60 days; Facebook Page tokens derived from
+    a long-lived user token never expire). Keeps the short token if the swap fails, so the connect still completes."""
+    try:
+        h = httpx.Client(timeout=30, transport=transport)
+        cid, sec = client_creds(platform)
+        if platform in ("facebook", "instagram"):
+            r = h.get(
+                "https://graph.facebook.com/v21.0/oauth/access_token",
+                params={
+                    "grant_type": "fb_exchange_token",
+                    "client_id": cid,
+                    "client_secret": sec,
+                    "fb_exchange_token": token["access_token"],
+                },
+            )
+        elif platform == "threads":
+            r = h.get(
+                "https://graph.threads.net/access_token",
+                params={"grant_type": "th_exchange_token", "client_secret": sec, "access_token": token["access_token"]},
+            )
+        else:
+            return token
+        r.raise_for_status()
+        d = r.json()
+        return token | {"access_token": d["access_token"], "expires_in": d.get("expires_in", 5184000)}
+    except Exception:  # noqa: BLE001 - a failed upgrade must not lose the connection
+        log.warning("long-lived token swap failed for %s", platform, exc_info=True)
+        return token
+
+
 def identity(platform: str, token: dict, transport=None) -> dict:
     """Read the connected account's identity back (handle/name/id) for the connect check."""
     h = httpx.Client(timeout=30, transport=transport)
@@ -221,7 +255,7 @@ def handle_callback(c, platform: str, query: dict, base: str, transport=None) ->
             "ok": False,
             "message": f"{platform} said: {query.get('error_description') or query['error']}",
         }
-    token = exchange(platform, query["code"], base, transport)
+    token = long_lived(platform, exchange(platform, query["code"], base, transport), transport)
     ident = identity(platform, token, transport)
     acc_id = st["a"]
     if acc_id is None:  # self-serve user (TikTok audit flow): their own account row
@@ -238,6 +272,8 @@ def handle_callback(c, platform: str, query: dict, base: str, transport=None) ->
     from clipping.accounts import credentials
 
     exp = dt.datetime.now(dt.UTC) + dt.timedelta(seconds=int(token.get("expires_in", 3600)))
+    if platform in ("facebook", "instagram") and isinstance(plat_id, dict) and plat_id.get("page_token"):
+        exp = None  # Page tokens issued from a long-lived user token don't expire
     secret = {
         k: v
         for k, v in token.items()
