@@ -114,7 +114,7 @@ def vod_fetch(c: psycopg.Connection, p: dict) -> dict:
         raise jobs.PermanentError(f"VOD range fetch failed: {(r.stderr or r.stdout)[-400:]}")
     os.replace(tmp, out)
     c.execute("""UPDATE "window" SET path=%s, status='extracted' WHERE id=%s""", (str(out), wid))
-    files.register(c, out, "window", "window", wid, expires_at=dt.datetime.now(dt.UTC) + dt.timedelta(hours=48))
+    files.register(c, out, "window", "window", wid)  # expiry from storage.max_age_h.window
     after_extract(c, wid)
     return {"window_id": wid, "stream_id": sid}
 

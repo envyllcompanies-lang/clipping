@@ -202,9 +202,7 @@ def extract_window(c: psycopg.Connection, window_id: int) -> dict:
         """UPDATE "window" SET path=%s, start_utc=%s, end_utc=%s, status='extracted' WHERE id=%s""",
         (str(out), start, end, window_id),
     )
-    files.register(
-        c, out, "window", "window", window_id, expires_at=dt.datetime.now(UTC) + dt.timedelta(hours=48)
-    )
+    files.register(c, out, "window", "window", window_id)  # expiry from storage.max_age_h.window
     return {
         "status": "extracted",
         "path": str(out),

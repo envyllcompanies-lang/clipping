@@ -39,7 +39,7 @@ heatmap:
 storage:
   managed: [recordings, windows, work, renders, public]
   sweep_interval_s: 300
-  max_age_h: {segment: 3, window: 48, work: 6, render: 72, public: 24, thumbnail: 2160, log: 336}
+  max_age_h: {segment: 2, window: 12, work: 6, render: 72, public: 24, thumbnail: 2160, log: 336}   # MacBook disk is ~25 GB free
   guard_m1_gb: {normal: 15, pause: 8, purge: 4}   # MacBook with ~20 GB free; segments age out after 3 h
   guard_server_pct: {normal: 6, pause: 3, purge: 2}   # on the Mac both roles share one disk; m1 GB lines are the real guard
 ingest:
