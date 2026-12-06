@@ -207,9 +207,27 @@ def load_all() -> None:
                 raise
 
 
+JOB_WATCHDOG_S = 45 * 60  # a single job longer than this is stuck (hung download/subprocess): exit, launchd relaunches
+_job_started: list[float] = [0.0]
+
+
+def _start_watchdog(name: str) -> None:
+    def run() -> None:
+        while True:
+            time.sleep(30)
+            t0 = _job_started[0]
+            if t0 and time.time() - t0 > JOB_WATCHDOG_S:
+                log.error("%s: job running %.0f min, assuming it is stuck; exiting for a relaunch", name, (time.time() - t0) / 60)
+                os._exit(3)
+
+    threading.Thread(target=run, name="job-watchdog", daemon=True).start()
+
+
 def loop(role: str, once: bool = False, idle_sleep: float = 2.0) -> None:
     load_all()
     name = f"{role}:{socket.gethostname()}:{os.getpid()}"
+    if not once:
+        _start_watchdog(name)
     last_run: dict[str, float] = {}
     with db.conn() as c:
         if role == "server":
@@ -233,7 +251,11 @@ def loop(role: str, once: bool = False, idle_sleep: float = 2.0) -> None:
             if db.get_flag(c, "global_pause") and role == "m1":
                 did = False
             else:
-                did = jobs.run_one(c, HANDLERS[role], name)
+                _job_started[0] = time.time()
+                try:
+                    did = jobs.run_one(c, HANDLERS[role], name)
+                finally:
+                    _job_started[0] = 0.0
             if once:
                 return
             if selfupdate.changed():  # new code on disk: exit between jobs; launchd relaunches us on it
