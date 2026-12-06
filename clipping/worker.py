@@ -103,8 +103,10 @@ def chat_purge(c: psycopg.Connection) -> None:
 def record_start(c: psycopg.Connection, p: dict) -> dict:
     from clipping.recorder import recorder
 
+    if not config.settings()["recorder"].get("live", True):
+        return {"skipped": "live recording off (recorder.live: false)"}
     if db.get_flag(c, "pause_heavy_server"):
-        raise RuntimeError("disk guard: recording paused")
+        raise jobs.Deferred("disk guard: recording paused", 600)
     if recorder.free_slots(c) <= 0:
         raise RuntimeError("no free recorder slots")
     cr = db.one(c, "SELECT * FROM creator WHERE id=%s", p["creator_id"])

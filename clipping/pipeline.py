@@ -70,7 +70,7 @@ def vod_fetch(c: psycopg.Connection, p: dict) -> dict:
             WHERE s.status='vod' AND w.status='extracted' AND w.created_at > now() - interval '3 hours'
               AND NOT EXISTS (SELECT 1 FROM transcript t WHERE t.window_id=w.id)""",
     )
-    if waiting >= 8:
+    if waiting >= 3:  # a few short pieces on disk at a time; each is deleted once rendered
         raise jobs.Deferred(f"{waiting} VOD windows waiting to be processed", 300)
     vod_start = dt.datetime.fromisoformat(p["vod_start"])
     sid = db.scalar(
