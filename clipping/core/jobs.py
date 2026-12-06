@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import logging
 import socket
+import time
 import traceback
 from collections.abc import Callable
 from datetime import timedelta
@@ -11,6 +13,8 @@ from typing import Any
 import psycopg
 
 from clipping.core import db
+
+log = logging.getLogger("clipping.jobs")
 
 BACKOFF_MIN = [1, 5, 15, 60]
 
@@ -110,9 +114,12 @@ def run_one(
     job = claim(c, list(handlers), worker)
     if not job:
         return False
+    t0 = time.time()
     try:
         res = handlers[job["type"]](c, job["payload"])
         complete(c, job["id"], res)
+        if time.time() - t0 > 120:  # visible in worker.log: which steps are slow
+            log.warning("job %s %s took %.0f s", job["id"], job["type"], time.time() - t0)
     except Deferred as e:
         c.execute(
             """UPDATE job SET status='queued', attempts=GREATEST(attempts-1,0), last_error=%s, locked_by=NULL,
@@ -122,6 +129,7 @@ def run_one(
     except PermanentError as e:
         fail(c, job, str(e), permanent=True)
     except Exception as e:  # noqa: BLE001 - worker must survive any handler error
+        log.warning("job %s %s failed after %.0f s: %s", job["id"], job["type"], time.time() - t0, str(e)[:300])
         fail(c, job, f"{e}\n{traceback.format_exc(limit=5)}")
     return True
 
