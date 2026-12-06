@@ -128,6 +128,13 @@ def revive_guard_paused(c: psycopg.Connection) -> None:
         """UPDATE job SET status='queued', attempts=0, run_after=now(), updated_at=now()
             WHERE status='dead' AND type IN ('extract_window','vod_fetch') AND last_error LIKE 'disk guard%%'"""
     )
+    # jobs that died on an environment problem since fixed in code (missing module/tool) get one more round
+    c.execute(
+        """UPDATE job SET status='queued', attempts=0, run_after=now(), updated_at=now()
+            WHERE status='dead' AND updated_at > now() - interval '2 days'
+              AND (last_error LIKE 'No module named%%' OR last_error LIKE '%%wget: command not found%%'
+                   OR last_error LIKE '%%panns_data%%')"""
+    )
     c.execute("UPDATE job SET priority=-1 WHERE type='vod_fetch' AND status='queued' AND priority=0")
 
 
