@@ -42,7 +42,7 @@ def store(
     )
     if account_id:
         c.execute(
-            "UPDATE account SET token_ref=%s, status=CASE WHEN status='disconnected' THEN 'connected' ELSE status END WHERE id=%s",
+            "UPDATE account SET token_ref=%s, status=CASE WHEN status IN ('disconnected','token_expired') THEN 'connected' ELSE status END WHERE id=%s",
             (cid, account_id),
         )
         db.resolve_alert(c, "token_expired", str(account_id))
