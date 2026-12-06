@@ -166,13 +166,14 @@ def backend() -> str:
     b = os.environ.get("CLIPPING_MUSIC_MODEL", "auto")
     if b != "auto":
         return b
+    # Fetch PANNs' files before importing it: its import shells out to `wget` (absent on macOS) and then crashes.
+    # Any failure falls back to the heuristic detector so audio jobs never die on this.
     try:
+        ensure_panns_files()
         import panns_inference  # noqa: F401
 
-        return (
-            "panns" if os.path.exists(os.path.expanduser("~/panns_data/Cnn14_mAP=0.431.pth")) else "heuristic"
-        )
-    except ImportError:
+        return "panns"
+    except Exception:  # noqa: BLE001
         return "heuristic"
 
 
