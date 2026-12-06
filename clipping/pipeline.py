@@ -63,6 +63,14 @@ def vod_fetch(c: psycopg.Connection, p: dict) -> dict:
 
     if db.get_flag(c, "pause_extract_server"):
         raise jobs.Deferred("disk guard: extraction paused", 900)
+    # Fetching is ~10x faster than the MacBook can clean/transcribe/build; keep only a short buffer of VOD windows
+    waiting = db.scalar(
+        c,
+        """SELECT count(*) FROM "window" w JOIN moment m ON m.id=w.moment_id JOIN stream s ON s.id=m.stream_id
+            WHERE s.status='vod' AND w.status='extracted'""",
+    )
+    if waiting >= 8:
+        raise jobs.Deferred(f"{waiting} VOD windows waiting to be processed", 300)
     vod_start = dt.datetime.fromisoformat(p["vod_start"])
     sid = db.scalar(
         c,
