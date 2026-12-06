@@ -30,7 +30,8 @@ def enabled() -> bool:
     return os.environ.get("CLIPPING_SELF_UPDATE") == "1"
 
 
-def fingerprint(root: Path = ROOT) -> float:
+def fingerprint(root: Path | None = None) -> float:
+    root = root or ROOT
     newest = 0.0
     for top in WATCH:
         for p in (root / top).rglob("*"):
