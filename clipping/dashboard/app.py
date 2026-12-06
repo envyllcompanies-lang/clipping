@@ -647,6 +647,21 @@ def storage(c=Depends(conn), user=Depends(owner)):
     return table(user, "Storage", ["Kind", "Files", "Size"], rows, extra=extra)
 
 
+@app.get("/queue", response_class=HTMLResponse)
+def queue_page(c=Depends(conn), user=Depends(owner)):
+    """Job queue by type and status, with the newest error per type, to see what's stuck."""
+    rows = [
+        [r["type"], r["status"], r["n"], str(r["oldest"])[:16], (r["err"] or "")[:160]]
+        for r in db.all_(
+            c,
+            """SELECT type, status, count(*) n, min(created_at) oldest,
+                      (array_agg(last_error ORDER BY id DESC) FILTER (WHERE last_error IS NOT NULL))[1] err
+                 FROM job WHERE status <> 'done' GROUP BY type, status ORDER BY count(*) DESC LIMIT 60""",
+        )
+    ]
+    return table(user, "Job queue", ["Type", "Status", "Jobs", "Oldest", "Latest error"], rows)
+
+
 @app.get("/setup", response_class=HTMLResponse)
 def setup(c=Depends(conn), user=Depends(owner), code: str | None = None):
     try:
