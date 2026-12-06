@@ -8,6 +8,7 @@ Linux (CPU). Model size comes from detected RAM (core.hardware). Output: numbere
 from __future__ import annotations
 
 import json
+import importlib.util
 import os
 import shutil
 import subprocess
@@ -50,8 +51,11 @@ def choose_engine() -> str:
         return forced
     prof = hardware.profile()
     if prof.is_mac:
-        return "whispercpp" if shutil.which("whisper-cli") else "mlx"
-    return "faster-whisper"
+        if shutil.which("whisper-cli"):
+            return "whispercpp"
+        if importlib.util.find_spec("mlx_whisper"):
+            return "mlx"
+    return "faster-whisper"  # always installed (asr extra); also the Mac fallback when mlx-whisper is missing
 
 
 @lru_cache(maxsize=2)
