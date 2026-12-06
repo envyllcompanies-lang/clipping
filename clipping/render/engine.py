@@ -11,16 +11,20 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import subprocess
 import tempfile
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
 import cv2
 import numpy as np
 
 from clipping.core import hardware, media
+
+log = logging.getLogger(__name__)
 
 SR = 48000
 
@@ -35,6 +39,17 @@ class RenderResult:
     encoder: str
     cached: bool = False
 
+
+
+@lru_cache(maxsize=16)
+def ffmpeg_has_filter(name: str) -> bool:
+    import subprocess
+
+    try:
+        out = subprocess.run(["ffmpeg", "-hide_banner", "-filters"], capture_output=True, text=True, timeout=30).stdout
+    except Exception:  # noqa: BLE001
+        return False
+    return any(line.split()[1:2] == [name] for line in out.splitlines() if line.strip())
 
 def input_hash(*parts) -> str:
     h = hashlib.sha256()
@@ -259,6 +274,11 @@ def render(
         dur = build_audio(clean_wav, plan["segments"], wav, cold_open=bool(plan.get("hook")) and sfx)
         loudnorm_pass(wav, wav_n)
         tmp = out.with_suffix(".part.mp4")
+        if ass_path and not ffmpeg_has_filter("ass"):
+            # Homebrew's ffmpeg is built without libass: burn the PNG headline overlays only (the hook-only text
+            # mode, today's favorite) instead of failing every render. Full subtitles come back with a libass ffmpeg.
+            log.warning("ffmpeg has no 'ass' filter (no libass); rendering without subtitle burn-in")
+            ass_path = None
         vf = f"ass={ass_path}" + (f":fontsdir={fonts_dir}" if fonts_dir else "") if ass_path else "null"
         ov = overlays or []
         graph = f"[0:v]{vf}[b0]"

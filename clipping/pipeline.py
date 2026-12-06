@@ -67,8 +67,8 @@ def vod_fetch(c: psycopg.Connection, p: dict) -> dict:
     waiting = db.scalar(
         c,
         """SELECT count(*) FROM "window" w JOIN moment m ON m.id=w.moment_id JOIN stream s ON s.id=m.stream_id
-            WHERE s.status='vod' AND w.status='extracted' AND w.created_at > now() - interval '3 hours'
-              AND NOT EXISTS (SELECT 1 FROM transcript t WHERE t.window_id=w.id)""",
+            WHERE s.status='vod' AND w.path IS NOT NULL AND w.created_at > now() - interval '3 hours'
+              AND w.status NOT IN ('rendered','unrecoverable','expired')""",
     )
     if waiting >= 3:  # a few short pieces on disk at a time; each is deleted once rendered
         raise jobs.Deferred(f"{waiting} VOD windows waiting to be processed", 300)
@@ -133,7 +133,7 @@ def revive_guard_paused(c: psycopg.Connection) -> None:
         """UPDATE job SET status='queued', attempts=0, run_after=now(), updated_at=now()
             WHERE status='dead' AND updated_at > now() - interval '2 days'
               AND (last_error LIKE 'No module named%%' OR last_error LIKE '%%wget: command not found%%'
-                   OR last_error LIKE '%%panns_data%%')"""
+                   OR last_error LIKE '%%panns_data%%' OR last_error LIKE '%%Error parsing filterchain%%')"""
     )
     c.execute("UPDATE job SET priority=-1 WHERE type='vod_fetch' AND status='queued' AND priority=0")
 
