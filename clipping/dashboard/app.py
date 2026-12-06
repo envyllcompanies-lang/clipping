@@ -651,7 +651,7 @@ def storage(c=Depends(conn), user=Depends(owner)):
 def queue_page(c=Depends(conn), user=Depends(owner)):
     """Job queue by type and status, with the newest error per type, to see what's stuck."""
     rows = [
-        [r["type"], r["status"], r["n"], str(r["oldest"])[:16], (r["err"] or "")[:160]]
+        [r["type"], r["status"], r["n"], str(r["oldest"])[:16], (r["err"] or "")[:120] + " … " + (r["err"] or "")[-400:]]
         for r in db.all_(
             c,
             """SELECT type, status, count(*) n, min(created_at) oldest,
