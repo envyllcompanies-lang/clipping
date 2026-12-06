@@ -32,7 +32,7 @@ eval "$(/opt/homebrew/bin/brew shellenv 2>/dev/null || /usr/local/bin/brew shell
 BREW_PREFIX="$(brew --prefix)"
 
 say "Installing Python 3.11, ffmpeg, Postgres 16, tesseract, cloudflared, git"
-brew install python@3.11 ffmpeg postgresql@16 tesseract cloudflared git >/dev/null
+brew install python@3.11 ffmpeg postgresql@16 tesseract cloudflared git wget >/dev/null
 brew services start postgresql@16 >/dev/null || true
 PG_BIN="$BREW_PREFIX/opt/postgresql@16/bin"
 for _ in $(seq 1 30); do "$PG_BIN/pg_isready" -q -h localhost && break; sleep 1; done

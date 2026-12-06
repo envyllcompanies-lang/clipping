@@ -81,8 +81,36 @@ def heuristic_prob(audio: np.ndarray, sr: int) -> np.ndarray:
     return np.convolve(p, np.ones(3) / 3, mode="same") if len(p) >= 3 else p
 
 
+PANNS_FILES = {  # panns_inference fetches these with `wget`, which macOS doesn't ship; fetch them ourselves first
+    "class_labels_indices.csv": (
+        "http://storage.googleapis.com/us_audioset/youtube_corpus/v1/csv/class_labels_indices.csv",
+        1000,
+    ),
+    "Cnn14_mAP=0.431.pth": ("https://zenodo.org/record/3987831/files/Cnn14_mAP%3D0.431.pth?download=1", 3e8),
+}
+
+
+def ensure_panns_files(home=None) -> None:
+    import os
+    import urllib.request
+    from pathlib import Path
+
+    d = Path(home or Path.home()) / "panns_data"
+    d.mkdir(parents=True, exist_ok=True)
+    for name, (url, min_bytes) in PANNS_FILES.items():
+        f = d / name
+        if f.exists() and f.stat().st_size >= min_bytes:
+            continue
+        tmp = f.with_suffix(f.suffix + ".part")
+        with urllib.request.urlopen(url, timeout=600) as r, open(tmp, "wb") as out:
+            while chunk := r.read(1 << 20):
+                out.write(chunk)
+        os.replace(tmp, f)
+
+
 @lru_cache(maxsize=1)
 def _panns():
+    ensure_panns_files()
     from panns_inference import AudioTagging  # optional heavy dependency
 
     at = AudioTagging(checkpoint_path=None, device="mps" if _has_mps() else "cpu")
