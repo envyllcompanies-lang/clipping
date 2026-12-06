@@ -9,5 +9,7 @@ def test_deferred_requeues_without_spending_an_attempt(conn):
         raise jobs.Deferred("disk guard: paused", 0)
 
     assert jobs.run_one(conn, {"t_defer": h}, "w")
-    row = conn.execute("SELECT status, attempts FROM job WHERE id=%s", (jid,)).fetchone()
-    assert row[0] == "queued" and row[1] == 0
+    from clipping.core import db
+
+    row = db.one(conn, "SELECT status, attempts FROM job WHERE id=%s", jid)
+    assert row["status"] == "queued" and row["attempts"] == 0
