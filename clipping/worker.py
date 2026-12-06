@@ -15,7 +15,7 @@ from collections.abc import Callable
 
 import psycopg
 
-from clipping.core import config, db, jobs
+from clipping.core import config, db, jobs, selfupdate
 
 log = logging.getLogger("clipping.worker")
 UTC = dt.UTC
@@ -235,6 +235,9 @@ def loop(role: str, once: bool = False, idle_sleep: float = 2.0) -> None:
             else:
                 did = jobs.run_one(c, HANDLERS[role], name)
             if once:
+                return
+            if selfupdate.changed():  # new code on disk: exit between jobs; launchd relaunches us on it
+                log.warning("%s: code changed on disk, relaunching", name)
                 return
             if not did:
                 time.sleep(idle_sleep)

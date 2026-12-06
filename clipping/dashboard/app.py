@@ -846,3 +846,9 @@ _ = base64
 from clipping.dashboard import handoff  # noqa: E402
 
 handoff.register(app, conn)
+
+
+# Relaunch on new code (launchd restarts us); no-op unless CLIPPING_SELF_UPDATE=1
+from clipping.core import selfupdate  # noqa: E402
+
+selfupdate.watch_and_exit()

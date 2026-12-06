@@ -86,6 +86,7 @@ fi
 [ -n "$(getkey TOKEN_ENCRYPTION_KEY)" ] || setkey TOKEN_ENCRYPTION_KEY "$(.venv/bin/python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())')"
 setkey DATABASE_URL "postgresql://$(whoami)@localhost:5432/clipping"
 setkey CLIPPING_DATA_DIR "$DIR/var/data"
+setkey CLIPPING_SELF_UPDATE 1   # relaunch worker/dashboard when code on disk changes (clipping/core/selfupdate.py)
 setkey COOKIE_SECURE "1"
 # Google Desktop OAuth client: loopback callback, finished by the dashboard on this Mac (connect from this Mac's browser)
 setkey OAUTH_REDIRECT_YOUTUBE "http://127.0.0.1:8000/youtube/callback"
