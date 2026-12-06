@@ -5,6 +5,7 @@ isn't a repeat."""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import psycopg
 
@@ -95,6 +96,17 @@ def evaluate(c: psycopg.Connection, clip_version_id: int, candidates: list[dict]
     ):
         d.status = "rejected"
         return d
+    # 1b opening frame / menu screens (doc 15): never post a clip that opens on, or dwells in, a pause menu
+    if cv["path"] and Path(cv["path"]).exists():
+        from clipping.gate import screens
+
+        try:
+            ok, why = screens.passes(screens.menu_report(cv["path"], float(cv["duration_s"] or 15)))
+        except Exception as e:  # noqa: BLE001 - OCR trouble must not block posting
+            ok, why = True, f"menu check skipped: {e}"
+        if not _record(d, "screens", ok, why):
+            d.status = "rejected"
+            return d
     # 3 internal duplicates + 4 cross-brand duplicates, per target account
     kept = []
     for t in d.targets:
