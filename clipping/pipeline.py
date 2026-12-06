@@ -43,8 +43,83 @@ def vod_fetch_check(c: psycopg.Connection, p: dict) -> dict:
 
     req = clips.needs_vod(c, p["clip_row"])
     if req:
-        jobs.enqueue(c, "vod_fetch", req, dedupe_key=f"vod:{req['video_id']}:{int(req['start_s'])}")
+        # below live work: a backlog of VOD pulls must never delay recording or live clips
+        jobs.enqueue(c, "vod_fetch", req, dedupe_key=f"vod:{req['video_id']}:{int(req['start_s'])}", priority=-1)
     return {"requested": bool(req)}
+
+
+@handler("server", "vod_fetch")
+def vod_fetch(c: psycopg.Connection, p: dict) -> dict:
+    """Pull only the VOD range around a strong viewer clip (doc 04) and feed it to the pipeline as a window.
+
+    The VOD becomes a stream row (platform_stream_id 'vod:<id>'), the clip span a moment, the fetched range an
+    extracted window; from there it is cleaned, transcribed, built and posted like live footage."""
+    import datetime as dt
+    import os
+    import subprocess
+
+    from clipping.ingest import clips
+    from clipping.storage import files
+
+    if db.get_flag(c, "pause_extract_server"):
+        raise jobs.Deferred("disk guard: extraction paused", 900)
+    vod_start = dt.datetime.fromisoformat(p["vod_start"])
+    sid = db.scalar(
+        c,
+        """INSERT INTO stream(creator_id, platform_stream_id, started_at, ended_at, status, language, vod_id)
+           SELECT %s, %s, %s, %s, 'vod', cr.language, %s FROM creator cr WHERE cr.id=%s
+           ON CONFLICT (creator_id, platform_stream_id) DO UPDATE SET vod_id=EXCLUDED.vod_id RETURNING id""",
+        p["creator_id"],
+        f"vod:{p['video_id']}",
+        vod_start,
+        vod_start,
+        p["video_id"],
+        p["creator_id"],
+    )
+    start_s, dur = float(p["start_s"]), float(p["duration_s"])
+    mid = db.scalar(
+        c,
+        """INSERT INTO moment(stream_id,start_s,end_s,peak_s,signals,score,status,reason)
+           VALUES (%s,%s,%s,%s,%s,%s,'candidate','viewer clip outside our recordings (VOD)') RETURNING id""",
+        sid,
+        start_s,
+        start_s + dur,
+        start_s + dur / 2,
+        db.j({"viewer_clips": 1.0}),
+        1.0,
+    )
+    a, b = vod_start + dt.timedelta(seconds=start_s), vod_start + dt.timedelta(seconds=start_s + dur)
+    wid = db.scalar(c, """INSERT INTO "window"(moment_id,start_utc,end_utc) VALUES (%s,%s,%s) RETURNING id""", mid, a, b)
+    out = files.managed("windows") / f"w{wid}.ts"
+    tmp = out.with_suffix(".part.ts")
+    r = subprocess.run(
+        clips.vod_range_command(p["video_id"], start_s, dur, str(tmp)),
+        shell=True,
+        capture_output=True,
+        text=True,
+        timeout=max(300, dur * 4),
+    )
+    if r.returncode or not tmp.exists() or tmp.stat().st_size < 100_000:
+        c.execute("""UPDATE "window" SET status='unrecoverable' WHERE id=%s""", (wid,))
+        tmp.unlink(missing_ok=True)
+        raise jobs.PermanentError(f"VOD range fetch failed: {(r.stderr or r.stdout)[-400:]}")
+    os.replace(tmp, out)
+    c.execute("""UPDATE "window" SET path=%s, status='extracted' WHERE id=%s""", (str(out), wid))
+    files.register(c, out, "window", "window", wid, expires_at=dt.datetime.now(dt.UTC) + dt.timedelta(hours=48))
+    after_extract(c, wid)
+    return {"window_id": wid, "stream_id": sid}
+
+
+@periodic("server", "revive_guard_paused", 600)
+def revive_guard_paused(c: psycopg.Connection) -> None:
+    """Jobs that died while the disk guard was paused (before deferral existed) get another go once disk is normal."""
+    if db.get_flag(c, "pause_extract_server"):
+        return
+    c.execute(
+        """UPDATE job SET status='queued', attempts=0, run_after=now(), updated_at=now()
+            WHERE status='dead' AND type IN ('extract_window','vod_fetch') AND last_error LIKE 'disk guard%%'"""
+    )
+    c.execute("UPDATE job SET priority=-1 WHERE type='vod_fetch' AND status='queued' AND priority=0")
 
 
 @handler("m1", "audio_clean")

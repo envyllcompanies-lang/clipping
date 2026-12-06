@@ -186,7 +186,7 @@ def extract_window(c: psycopg.Connection, p: dict) -> dict:
     from clipping.recorder import recorder
 
     if db.get_flag(c, "pause_extract_server"):
-        raise RuntimeError("disk guard: extraction paused")
+        raise jobs.Deferred("disk guard: extraction paused", 900)
     res = recorder.extract_window(c, p["window_id"])
     if res.get("status") == "extracted":
         from clipping.pipeline import after_extract

@@ -15,6 +15,14 @@ from clipping.core import db
 BACKOFF_MIN = [1, 5, 15, 60]
 
 
+class Deferred(Exception):
+    """Not now (e.g. disk guard paused): requeue after delay_s without spending an attempt."""
+
+    def __init__(self, msg: str, delay_s: float = 600):
+        super().__init__(msg)
+        self.delay_s = delay_s
+
+
 class PermanentError(Exception):
     """Error that must not be retried."""
 
@@ -105,6 +113,12 @@ def run_one(
     try:
         res = handlers[job["type"]](c, job["payload"])
         complete(c, job["id"], res)
+    except Deferred as e:
+        c.execute(
+            """UPDATE job SET status='queued', attempts=GREATEST(attempts-1,0), last_error=%s, locked_by=NULL,
+               locked_until=NULL, run_after=now()+make_interval(secs=>%s), updated_at=now() WHERE id=%s""",
+            (str(e), e.delay_s, job["id"]),
+        )
     except PermanentError as e:
         fail(c, job, str(e), permanent=True)
     except Exception as e:  # noqa: BLE001 - worker must survive any handler error
