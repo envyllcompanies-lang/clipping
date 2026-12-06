@@ -67,7 +67,8 @@ def vod_fetch(c: psycopg.Connection, p: dict) -> dict:
     waiting = db.scalar(
         c,
         """SELECT count(*) FROM "window" w JOIN moment m ON m.id=w.moment_id JOIN stream s ON s.id=m.stream_id
-            WHERE s.status='vod' AND w.status='extracted'""",
+            WHERE s.status='vod' AND w.status='extracted' AND w.created_at > now() - interval '3 hours'
+              AND NOT EXISTS (SELECT 1 FROM transcript t WHERE t.window_id=w.id)""",
     )
     if waiting >= 8:
         raise jobs.Deferred(f"{waiting} VOD windows waiting to be processed", 300)
