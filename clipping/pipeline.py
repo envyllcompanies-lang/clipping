@@ -275,7 +275,38 @@ def token_refresh(c: psycopg.Connection) -> None:
     credentials.refresh_all(c, oauth.refreshers())
 
 
-@periodic("server", "disk_report", 3600)
+@periodic("server", "icloud_evict", 60)
+def icloud_evict(c: psycopg.Connection) -> None:
+    """Owner 2026-12-07: keep Documents and Desktop in iCloud, not on the Mac. Ask iCloud Drive to drop the local copy
+    of every file already uploaded (brctl evict; files stay in iCloud and download again when opened). Once a day."""
+    import subprocess
+    import time
+    from pathlib import Path
+
+    from clipping.core import settings
+
+    mark = settings.ROOT / "var" / "logs" / "icloud_evict.txt"
+    if mark.exists() and time.time() - mark.stat().st_mtime < 86400:
+        return
+    home = Path.home()
+    done = failed = 0
+    started = time.time()
+    for root in (home / "Documents", home / "Desktop"):
+        if not root.exists():
+            continue
+        for f in root.rglob("*"):
+            if time.time() - started > 600:
+                break
+            try:
+                if f.is_file() and not f.name.startswith(".") and f.stat().st_size > 1_000_000:
+                    r = subprocess.run(["brctl", "evict", str(f)], capture_output=True, text=True, timeout=30)
+                    done, failed = (done + 1, failed) if r.returncode == 0 else (done, failed + 1)
+            except (OSError, subprocess.SubprocessError):
+                failed += 1
+    mark.write_text(f"evicted {done} files over 1 MB, {failed} not evicted (not uploaded yet or busy)\n")
+
+
+@periodic("server", "disk_report", 60)
 def disk_report(c: psycopg.Connection) -> None:
     """Sizes only (no contents) of the biggest folders in the home folder, written to var/logs/disk_report.txt, so
     space can be freed: macOS lumps most of it under 'System Data'. Runs once per day."""
@@ -301,6 +332,7 @@ def disk_report(c: psycopg.Connection) -> None:
         else []
     )
     targets += ["/opt/homebrew", "/private/var/folders", "/Library/Caches"]
+    targets += [str(p) for p in Path("/Applications").iterdir()]
     try:
         r = subprocess.run(["du", "-sk", *targets], capture_output=True, text=True, timeout=900)
         rows = []
