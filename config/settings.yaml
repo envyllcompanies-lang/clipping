@@ -42,7 +42,7 @@ storage:
   sweep_interval_s: 300
   max_age_h: {segment: 2, window: 1, work: 1, render: 72, public: 24, thumbnail: 2160, log: 336}   # MacBook disk is ~25 GB free
   guard_m1_gb: {normal: 10, pause: 5, purge: 3}   # MacBook with ~20 GB free; segments age out after 3 h
-  guard_server_pct: {normal: 4, pause: 2, purge: 1.5}   # on the Mac both roles share one disk; m1 GB lines are the real guard
+  guard_server_pct: {normal: 3, pause: 2, purge: 1.5}   # on the Mac both roles share one disk; m1 GB lines are the real guard
 ingest:
   trend_top_share: 0.10
   max_clips_per_query: 1000
