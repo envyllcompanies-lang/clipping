@@ -90,6 +90,8 @@ def vod_fetch(c: psycopg.Connection, p: dict) -> dict:
         p["video_id"],
         p["creator_id"],
     )
+    if sid is None:  # the creator row is gone (removed or merged): nothing to attach this VOD to
+        return {"skipped": "creator no longer tracked"}
     start_s, dur = float(p["start_s"]), float(p["duration_s"])
     # The moment is the viewer clip's own span, not the whole fetched range (the range only adds context/padding).
     # Older queued requests lack clip_*: derive them from how needs_vod padded the range.
