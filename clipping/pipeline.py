@@ -303,9 +303,12 @@ def tunnel_watch(c: psycopg.Connection) -> None:
 def scheduler(c: psycopg.Connection) -> None:
     from clipping.publish import framework
 
-    if db.get_flag(c, "reslot_done") != "10min-v1":  # once, after the move to 10-minute slots
+    from clipping.produce import sync_channels
+
+    sync_channels(c)  # slot/warm-up edits in config/channels apply now, not at the next render
+    if db.get_flag(c, "reslot_done") != "10min-v2":  # once, after the move to 10-minute slots
         framework.reslot(c)
-        db.set_flag(c, "reslot_done", "10min-v1")
+        db.set_flag(c, "reslot_done", "10min-v2")
     framework.schedule(c)
 
 
