@@ -336,6 +336,15 @@ def scheduler(c: psycopg.Connection) -> None:
     from clipping.publish import framework
 
     sync_channels(c)  # slot/warm-up edits in config/channels apply now, not at the next render
+    if db.get_flag(c, "cancel_weed_deletes") != "2026-12-07":
+        # 2026-12-07 13:11 MST: short/swaying clips were pulled to stop their *scheduled* posts; the pull also queued
+        # deletes of their already-live posts, which the owner never asked for. Cancel those deletes once.
+        c.execute(
+            """UPDATE job SET status='dead', last_error='cancelled: weeding pull, live posts stay', updated_at=now()
+                WHERE type='post_delete' AND status IN ('queued','running')
+                  AND created_at BETWEEN '2026-12-07 20:00+00' AND '2026-12-07 20:30+00'"""
+        )
+        db.set_flag(c, "cancel_weed_deletes", "2026-12-07")
     if db.get_flag(c, "reslot_done") != "10min-v2":  # once, after the move to 10-minute slots
         framework.reslot(c)
         db.set_flag(c, "reslot_done", "10min-v2")
