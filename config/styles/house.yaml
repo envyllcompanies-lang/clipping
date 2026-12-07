@@ -4,7 +4,7 @@
 name: house
 source: defaults + owner reference screenshot (not measured)
 length:
-  short: {target: 30, min: 15, max: 45}
+  short: {target: 20, min: 8, max: 40}   # top GTA 6 streamer Shorts watched 2026-12-07 ran 9-30 s (best: 9-13 s)
   long: {target: 75, min: 61, max: 90}
 pacing:
   cuts_per_10s: 2.0
@@ -27,7 +27,8 @@ captions:
   text_style_arms: {box: 0.57, outline: 0.43}     # white rounded box + black text (4/7) | white text + black outline (3/7)
   headline_case_arms: {sentence: 0.75, upper: 0.25}  # sentence case is the starting favorite
   headline: {box_size_pct: 0.037, outline_size_pct: 0.045, box_fill: "#FFFFFF", box_text: "#000000",
-             outline_fill: "#FFFFFF", outline_color: "#000000", radius_pct: 0.32, pad_pct: 0.28, emoji: true}
+             outline_fill: "#FFFFFF", outline_color: "#000000", radius_pct: 0.32, pad_pct: 0.28, emoji: true,
+             accent_word: true, box_accent: "#E5202E", outline_accent: "#FFE11A"}   # one coloured keyword
   words_per_line: [2, 4]
   max_lines: 2
   position: seam          # stacked: centered on the cam/gameplay seam; full: middle band

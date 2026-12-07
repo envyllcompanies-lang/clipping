@@ -70,6 +70,31 @@ def _emoji(ch: str, px: int) -> Image.Image | None:
     return im.resize((max(1, int(px * im.width / im.height)), px), Image.LANCZOS)
 
 
+def _norm(word: str) -> str:
+    return re.sub(r"[^\w]", "", word, flags=re.UNICODE).lower()
+
+
+LOADED = {
+    "never", "evil", "argue", "crashed", "crash", "restarts", "restart", "insane", "illegal", "banned", "cried",
+    "cries", "broke", "destroyed", "rage", "raged", "screamed", "panics", "panicked", "caught", "chased", "stole",
+    "steals", "jumps", "dives", "skips", "lost", "fails", "failed", "ending", "secret", "first", "worst", "best",
+}
+
+
+def pick_accent(text: str, names: list[str] | None = None) -> set[str]:
+    """One word to colour: the creator's name if the headline has it, else a loaded verb/adjective, else nothing
+    (a random coloured word reads worse than none)."""
+    words = [_norm(w) for w in strip_emoji(text).split()]
+    for n in names or []:
+        for part in re.split(r"[\s_]+", n):
+            if part and _norm(part) in words and len(_norm(part)) > 2:
+                return {_norm(part)}
+    for w in words:
+        if w in LOADED:
+            return {w}
+    return set()
+
+
 def _runs(text: str) -> list[tuple[str, bool]]:
     out, pos = [], 0
     for m in EMOJI_RE.finditer(text):
@@ -116,6 +141,7 @@ def render(
     *,
     cfg: dict | None = None,
     emoji: bool = True,
+    accent_words: set[str] | None = None,
 ) -> dict:
     """Writes an RGBA PNG of the headline; returns {path, w, h, lines, scale}. Shrinks (down to 60%) to fit two
     lines inside max_w."""
@@ -150,6 +176,10 @@ def render(
             y1 = y0 + line_h + (int(pad * 1.2) if i == len(widths) - 1 else int(pad * 0.4))
             dr.rounded_rectangle([x, y0, x + bw, y1], radius=r, fill=fill)
     text_fill = cfg.get("box_text", "#000000") if style == "box" else cfg.get("outline_fill", "#FFFFFF")
+    accents = {_norm(a) for a in (accent_words or set()) if a}
+    accent_fill = (
+        cfg.get("box_accent", "#E5202E") if style == "box" else cfg.get("outline_accent", "#FFE11A")
+    )
     shadow = None
     if style == "outline":
         shadow = Image.new("RGBA", im.size, (0, 0, 0, 0))
@@ -181,17 +211,21 @@ def render(
                     anchor="lm",
                     **kw,
                 )
-            dr.text(
-                (x, ym),
-                run,
-                anchor="lm",
-                font=font,
-                fill=text_fill,
-                stroke_width=outline,
-                stroke_fill=cfg.get("outline_color", "#000000"),
-                **kw,
-            )
-            x += font.getlength(run, **kw)
+            # Keyword accent (top GTA 6 clip pages colour one word: red on the white box, yellow on outline text).
+            pieces = [run] if (rtl or not accents) else re.split(r"(\s+)", run)
+            for piece in pieces:
+                hit = piece.strip() and _norm(piece) in accents
+                dr.text(
+                    (x, ym),
+                    piece,
+                    anchor="lm",
+                    font=font,
+                    fill=accent_fill if hit else text_fill,
+                    stroke_width=outline,
+                    stroke_fill=cfg.get("outline_color", "#000000"),
+                    **kw,
+                )
+                x += font.getlength(piece, **kw)
     if shadow is not None:
         im = Image.alpha_composite(shadow.filter(ImageFilter.GaussianBlur(3)), im)
     im.save(out_path)

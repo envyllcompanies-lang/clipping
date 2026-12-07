@@ -249,7 +249,7 @@ def produce(c: psycopg.Connection, window_id: int, rng_seed: int | None = None) 
         )
         wd = files.work_dir(c, f"r{clip_id}_{vname}")
         (wd / "captions.ass").write_text(doc, encoding="utf-8")
-        overlays = [_headline_overlay(rep, style, arms["text_style"], language, cp, wd)]
+        overlays = [_headline_overlay(rep, style, arms["text_style"], language, cp, wd, names=[w["handle"]])]
         target = files.managed("renders") / f"clip{clip_id}_{vname}.mp4"
         key = engine.input_hash(w["path"], clean, p, cp, doc, arms)
         prev = db.one(c, "SELECT * FROM clip_version WHERE clip_id=%s AND version_type=%s", clip_id, vname)
@@ -324,7 +324,9 @@ def _text_arms(c: psycopg.Connection, channel_id: int, style: dict, kind: str) -
     return r["values"] if r else profiles.text_arms(style, kind)
 
 
-def _headline_overlay(rep: dict, style: dict, text_style: str, language: str, cp: dict, wd) -> dict:
+def _headline_overlay(
+    rep: dict, style: dict, text_style: str, language: str, cp: dict, wd, names: list[str] | None = None
+) -> dict:
     """Hook headline PNG (box or outline style) centered on the caption band (seam / letterbox top bar)."""
     from clipping.captions import headline as hl
 
@@ -341,6 +343,7 @@ def _headline_overlay(rep: dict, style: dict, text_style: str, language: str, cp
         wd / "headline.png",
         cfg=hc,
         emoji=hc.get("emoji", True),
+        accent_words=hl.pick_accent(rep["headline"], names) if hc.get("accent_word", True) else None,
     )
     x = (cp["canvas"][0] - img["w"]) // 2
     y = max(0, slot["center_y"] - img["h"] // 2)

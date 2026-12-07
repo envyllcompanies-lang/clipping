@@ -43,3 +43,17 @@ Same formula as Snapchat: **creator name first + what happened + "GTA 6" + one e
 ## Watch list
 
 Re-capture 20–50 examples per platform per language weekly during launch (doc 13 does this automatically from the reference channels); this file is the first manual seed.
+
+## Watched in the browser, 2026-12-07 (no downloads)
+
+Six top recent GTA 6 streamer-clip Shorts from YouTube search (4.9K–389K views, 1–5 days old), frames sampled at 0.3 s, 1.5 s, 3 s, 50%, 80% and the end:
+
+- **Length:** 9–30 s. The two best performers (389K, 33K) ran 11.7 s and 9.2 s. Moments are cut to the payoff, no build-up.
+- **Layout:** stacked cam-top / gameplay-bottom in 5 of 6. The one talk-only clip (no gameplay moment) used a full-frame face with one-word captions: format follows content.
+- **Text:** one headline sitting on the seam, held the whole clip, either a white box with black text or white outline text. Most colour one keyword (red on the box, yellow on outline). An emoji ending (💀 😭 🤯) is common. One page shows the headline only for the first ~3 s, then a punchline line at the end.
+- **Context line:** for a chat or setup moment the headline states the setup ("Chat told him NOT to open the parachute…") rather than the outcome.
+- **Spoken captions:** small, or absent; game subtitles left visible.
+- **Motion:** a punch-zoom on the cam at the reaction peak.
+- **Compilations:** one page ran a "streamers thinking they're the most evil" format, several 2–3 s beats from different creators under one headline that switches at the last beat. This is a candidate future format; it needs the multi-creator builder.
+
+Applied: short target 20 s (min 8, max 40); headline keyword accent (`captions.headline.accent_word`). Already matching: seam headline, box/outline arms, emoji, full-cam arm.
