@@ -13,3 +13,6 @@ var/
 client_secret*.json
 token*.json
 *.db
+
+# third-party model weights (AGPL NudeNet etc.): kept on the machine, not in the repo
+assets/models/*.onnx

@@ -22,6 +22,51 @@ PII = [
 ]
 
 
+
+# --- headline quality (owner checklist: catchy, well written, specific to the clip) ---------------------------
+GENERIC_HOOKS = re.compile(
+    r"(was not ready for gta|is something else|pure chaos|who saw this coming|did that really just happen|"
+    r"gta 6 got .* like|you won'?t believe|wait for it|insane moment|crazy moment)",
+    re.I,
+)
+_WEAK_END = {"a", "an", "the", "and", "or", "but", "to", "of", "in", "on", "i'm", "im", "is", "was", "with", "for", "at", "my"}
+_EMOJI = re.compile("[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F]")
+
+
+def headline_issues(text: str) -> list[str]:
+    """Problems that make a middle-band headline weak; empty list = good to post."""
+    t = (text or "").strip()
+    plain = _EMOJI.sub("", t).strip()
+    words = re.findall(r"[\w'’]+", plain)
+    out = []
+    if not 3 <= len(words) <= 10:
+        out.append(f"{len(words)} words (want 3-10)")
+    if len(plain) > 52:
+        out.append(f"{len(plain)} chars (want <= 52)")
+    if GENERIC_HOOKS.search(plain):
+        out.append("generic template wording")
+    q = re.search(r'["“](.+?)["”]', plain)
+    if q and (len(q.group(1).split()) < 3 or q.group(1).split()[-1].lower().strip(".,!?") in _WEAK_END):
+        out.append("cut-off quote fragment")
+    if words and words[-1].lower() in _WEAK_END:
+        out.append("ends mid-sentence")
+    return out
+
+
+def clean_viewer_title(title: str | None, creator: str = "") -> str | None:
+    """Viewers name Twitch clips for exactly what happens in them; clean one into a headline, or None if unusable."""
+    if not title:
+        return None
+    t = _EMOJI.sub("", title)
+    t = re.sub(r"https?://\S+|#\w+|@\w+", "", t)
+    t = re.sub(r"\s+", " ", t).strip(" -|:.,")
+    if not t or re.fullmatch(r"(clip|lol|lmao|w|l|pog\w*|kekw|omegalul|\W+)", t, re.I):
+        return None
+    if t.lower() == creator.lower():
+        return None
+    t = t[0].upper() + t[1:]
+    return None if headline_issues(t) else t
+
 def cfg() -> dict:
     return config.load("packaging.yaml")
 
@@ -308,6 +353,7 @@ def package(
     recent_tag_blocks: list[str] | None = None,
     seed: int | None = None,
     c=None,
+    viewer_title: str | None = None,
 ) -> dict:
     channel = channel or next(
         (ch for ch in config.channels().values() if ch["stream_language"] == language), {}
@@ -344,7 +390,20 @@ def package(
         recent=recent,
         rng=rng,
     )
+    if not base and headline_issues(tpl["hook_text"]):  # weak template hook: try other variants
+        for k in range(1, 8):
+            alt = template_package(
+                words, plan, language=language, creator=creator, platform=platform, channel=channel,
+                recent=recent, rng=random.Random(seed + k),
+            )
+            if not headline_issues(alt["hook_text"]):
+                tpl = alt
+                break
     base = {**tpl, **(base or {})}
+    vt = clean_viewer_title(viewer_title, creator)
+    if vt and (base.get("source") != "llm" or headline_issues(base["hook_text"])):
+        # the viewer-written clip title says what actually happens: best headline we have without an LLM
+        base = {**base, "hook_text": vt, "title": vt, "post_line": vt, "hook_pattern": "viewer_title"}
     base.setdefault("caption", base["title"])
     lim = cfg()["limits"]
     core = channel.get("hashtags_core", ["#GTA6", "#GTAVI", "#gaming"])

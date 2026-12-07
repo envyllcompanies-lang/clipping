@@ -201,6 +201,7 @@ def produce(c: psycopg.Connection, window_id: int, rng_seed: int | None = None) 
         channel=ch_cfg,
         recent=recent,
         c=c,
+        viewer_title=db.scalar(c, "SELECT signals->>'clip_title' FROM moment WHERE id=%s", w["moment_id"]),
     )
     c.execute("UPDATE clip SET packaging=%s WHERE id=%s", (db.j(pk), clip_id))
     lay = stream_layout(c, w["stream_id"], w["path"])

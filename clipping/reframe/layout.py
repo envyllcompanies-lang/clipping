@@ -94,7 +94,7 @@ def letterbox(frames: np.ndarray) -> tuple[int, int, int, int]:
     return (int(cols[0]), int(rows[0]), int(cols[-1] - cols[0] + 1), int(rows[-1] - rows[0] + 1))
 
 
-def detect_layout(frames: np.ndarray, min_share: float = 0.6, stable_frames: int = 10) -> StreamLayout:
+def detect_layout(frames: np.ndarray, min_share: float = 0.45, stable_frames: int = 8) -> StreamLayout:
     """frames: ~30 RGB frames sampled across the stream. A face in the same small rectangle in most frames
     (and at least `stable_frames`) is the facecam; its static border refines the panel box."""
     H, W = frames.shape[1:3]
@@ -264,6 +264,31 @@ def crop_box(
     return (x, y, cw, ch)
 
 
+def avoid_box(box, cam, bounds) -> tuple[int, int, int, int]:
+    """Slide a gameplay crop sideways (then vertically) so it doesn't contain the facecam panel: the streamer is
+    already in the top band, a second copy inside the gameplay looks broken. Unchanged when it can't fit."""
+    if not cam:
+        return tuple(box)
+    x, y, w, h = box
+    cx, cy, cw, ch = cam
+    bx, by, bw, bh = bounds
+    if x >= cx + cw or x + w <= cx or y >= cy + ch or y + h <= cy:
+        return tuple(box)
+    options = []
+    if cx - w >= bx:  # crop entirely left of the cam
+        options.append((min(x, cx - w), y))
+    if cx + cw + w <= bx + bw:  # entirely right of the cam
+        options.append((max(x, cx + cw), y))
+    if cy - h >= by:  # above it
+        options.append((x, min(y, cy - h)))
+    if cy + ch + h <= by + bh:  # below it
+        options.append((x, max(y, cy + ch)))
+    if not options:
+        return tuple(box)
+    nx, ny = min(options, key=lambda o: abs(o[0] - x) + abs(o[1] - y))
+    return (int(nx), int(ny), w, h)
+
+
 def plan(
     frames: np.ndarray,
     fps: float,
@@ -365,7 +390,10 @@ def plan(
             gcw = min(gw, int(gch * Wc / game_h))
         path = smooth_path(tg, fps, cuts_idx, max_speed=0.25 * lay.width)
         kfs = [
-            {"t": round(i / fps + time_offset, 3), "box": list(crop_box(p, gcw, gch, lay.game))}
+            {
+                "t": round(i / fps + time_offset, 3),
+                "box": list(avoid_box(crop_box(p, gcw, gch, lay.game), lay.facecam, lay.game)),
+            }
             for i, p in enumerate(path)
         ]
         panels.append({"name": "game", "dst": [0, cam_h, Wc, game_h], "keyframes": kfs})

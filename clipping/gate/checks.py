@@ -97,15 +97,34 @@ def evaluate(c: psycopg.Connection, clip_version_id: int, candidates: list[dict]
         d.status = "rejected"
         return d
     # 1b opening frame / menu screens (doc 15): never post a clip that opens on, or dwells in, a pause menu
-    if cv["path"] and Path(cv["path"]).exists():
-        from clipping.gate import screens
+    from clipping.gate import screens
 
+    if cv["path"] and Path(cv["path"]).exists():
         try:
             ok, why = screens.passes(screens.menu_report(cv["path"], float(cv["duration_s"] or 15)))
         except Exception as e:  # noqa: BLE001 - OCR trouble must not block posting
             ok, why = True, f"menu check skipped: {e}"
         if not _record(d, "screens", ok, why):
             d.status = "rejected"
+            return d
+        # 1c brand safety: no nudity / strip-club scenes (Meta, TikTok and YouTube penalise or remove them)
+        pk = cv["packaging"] or {}
+        words = " ".join(w.get("word", w.get("w", "")) for w in (pk.get("words") or []) if isinstance(w, dict))
+        text = " ".join(str(x) for x in (pk.get("hook_text"), pk.get("title"), (cv["edit_plan"] or {}).get("title"), words) if x)
+        try:
+            ok, why = screens.explicit_passes(screens.explicit_report(cv["path"], float(cv["duration_s"] or 15), text))
+        except Exception as e:  # noqa: BLE001
+            ok, why = True, f"explicit check skipped: {e}"
+        if not _record(d, "explicit", ok, why):
+            d.status = "rejected"
+            return d
+    # 1d owner checklist: centered streamer, no double camera, strong middle headline
+    cplan = db.scalar(c, "SELECT crop_plan FROM clip WHERE id=%s", cv["clip_id"]) or {}
+    cp = cplan.get(cv["version_type"]) or {}
+    if cp:
+        fails = screens.framing_checklist(cp, (cv["packaging"] or {}).get("hook_text") or "")
+        if not _record(d, "checklist", not fails, "; ".join(fails) or "centered, single camera, strong headline"):
+            d.status = "rerender" if cv["rerenders"] < 1 and not any(f.startswith("headline") for f in fails) else "rejected"
             return d
     # 3 internal duplicates + 4 cross-brand duplicates, per target account
     kept = []
