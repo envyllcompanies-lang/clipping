@@ -256,6 +256,24 @@ def token_refresh(c: psycopg.Connection) -> None:
     credentials.refresh_all(c, oauth.refreshers())
 
 
+@periodic("server", "clean_work", 600)
+def clean_work(c: psycopg.Connection) -> None:
+    """Per-window scratch folders (stems, frames) are only needed while that window is processed: drop any untouched
+    for an hour (they reached 1.2 GB in a morning)."""
+    import shutil
+    import time
+
+    from clipping.storage import files
+
+    root = files.managed("work")
+    for d in root.glob("w*"):
+        try:
+            if d.is_dir() and time.time() - d.stat().st_mtime > 3600:
+                shutil.rmtree(d, ignore_errors=True)
+        except OSError:
+            pass
+
+
 @periodic("server", "stuck_jobs", 120)
 def stuck_jobs(c: psycopg.Connection) -> None:
     """A worker on this machine whose job has run over 15 minutes is hung (a 30 s clip transcribes in seconds): stop
