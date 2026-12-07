@@ -7,6 +7,7 @@ writes it to var/public_url (PUBLIC_BASE=auto follows it)."""
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 import subprocess
@@ -16,6 +17,7 @@ from clipping.core import settings
 
 LOG = settings.ROOT / "var" / "logs" / "tunnel.log"
 QUICK_PATTERN = "cloudflared tunnel --no-autoupdate --url"
+log = logging.getLogger("clipping.tunnel")
 _state = {"checked": 0.0, "ok": False, "fails": 0, "killed": 0.0}
 
 
@@ -35,8 +37,12 @@ def healthy(max_age_s: float = 60) -> bool:
     ok = False
     if base:
         try:
-            ok = httpx.get(f"{base}/healthz", timeout=10).status_code < 500
-        except Exception:  # noqa: BLE001
+            code = httpx.get(f"{base}/healthz", timeout=10).status_code
+            ok = code < 500
+            if not ok:
+                log.warning("tunnel health %s -> HTTP %s", base, code)
+        except Exception as e:  # noqa: BLE001
+            log.warning("tunnel health %s failed: %r", base, e)
             ok = False
     _state.update(checked=time.time(), ok=ok, fails=0 if ok else _state["fails"] + 1)
     return ok

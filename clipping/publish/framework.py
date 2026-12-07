@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import datetime as dt
 import hashlib
+import logging
 import zoneinfo
 
 import psycopg
@@ -20,6 +21,8 @@ from clipping.publish.base import (
     TransientError,
 )
 from clipping.storage import refcount
+
+log = logging.getLogger("clipping.publish")
 
 UTC = dt.UTC
 BACKOFF_MIN = [1, 5, 15, 60]
@@ -265,6 +268,7 @@ def run_post(c: psycopg.Connection, post_id: int, adapters: dict, now: dt.dateti
             if post["scheduled_at"] > now and post["status"] == "scheduled":
                 return post["status"]
             if not has_capacity(c, acc):
+                log.warning("post %s (%s) held: account %s at its 24 h limit", post_id, post["platform"], acc["id"])
                 return post["status"]
             clip = clip_for(c, post)
             clip["manual_post_info"] = (post["fields"] or {}).get("manual_post_info")
@@ -279,6 +283,7 @@ def run_post(c: psycopg.Connection, post_id: int, adapters: dict, now: dt.dateti
                 from clipping.storage import bucket
 
                 if not tunnel.healthy():  # the platform could not fetch the video: wait, don't burn the post
+                    log.warning("post %s (%s) held: public video URL unreachable", post_id, post["platform"])
                     return post["status"]
 
                 payload.public_url = bucket.put_public(c, clip["path"], clip["id"])
