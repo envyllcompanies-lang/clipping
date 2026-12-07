@@ -216,9 +216,16 @@ _job_started: list[float] = [0.0]
 
 
 def _start_watchdog(name: str) -> None:
+    parent = os.getppid()
+
     def run() -> None:
         while True:
             time.sleep(30)
+            # `worker all` runs the renderer as a child; when the parent relaunches (code change) the old child must
+            # go too, or every relaunch leaves another renderer competing for the CPU
+            if name.startswith("m1:") and parent != 1 and os.getppid() != parent:
+                log.warning("%s: parent worker exited; exiting too", name)
+                os._exit(0)
             t0 = _job_started[0]
             if t0 and time.time() - t0 > JOB_WATCHDOG_S:
                 log.error(
