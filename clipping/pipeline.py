@@ -166,7 +166,8 @@ def revive_guard_paused(c: psycopg.Connection) -> None:
         """UPDATE job SET status='queued', attempts=0, run_after=now(), updated_at=now()
             WHERE status='dead' AND updated_at > now() - interval '2 days'
               AND (last_error LIKE 'No module named%%' OR last_error LIKE '%%wget: command not found%%'
-                   OR last_error LIKE '%%panns_data%%' OR last_error LIKE '%%Error parsing filterchain%%')"""
+                   OR last_error LIKE '%%panns_data%%' OR last_error LIKE '%%Error parsing filterchain%%'
+                   OR last_error LIKE '%%operands could not be broadcast%%')"""
     )
     c.execute("UPDATE job SET priority=-1 WHERE type='vod_fetch' AND status='queued' AND priority=0")
 
