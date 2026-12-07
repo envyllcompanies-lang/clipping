@@ -92,7 +92,7 @@ def clean_viewer_title(title: str | None, creator: str = "") -> str | None:
 # STARTING CH. 2", "!discord !prime") say nothing about the moment.
 STREAM_TITLE = re.compile(
     r"(grand theft auto|·|⭐|★|\||!\w+|\bch(apter)?\.? ?\d|\bday \d+|\bpart \d+|\bep(isode)?\.? ?\d|\blive\b|"
-    r"\bstream(ing)?\b|\bstarting\b|\bsub(s|scribe)\b|\bdrops?\b|^~|~$)",
+    r"\bstream(ing)?\b|\b(gta ?(vi|6|v)|gaming) time\b|\bstarting\b|\bsub(s|scribe)\b|\bdrops?\b|^~|~$)",
     re.I,
 )
 

@@ -204,6 +204,16 @@ def produce(c: psycopg.Connection, window_id: int, rng_seed: int | None = None) 
         viewer_title=db.scalar(c, "SELECT signals->>'clip_title' FROM moment WHERE id=%s", w["moment_id"]),
     )
     c.execute("UPDATE clip SET packaging=%s WHERE id=%s", (db.j(pk), clip_id))
+    if pk.get("hook_pattern") != "viewer_title" and pk.get("source") != "llm":
+        # Template headlines ("X escaped the cops in GTA 6") come from event guesses and kept naming things that
+        # never happened on screen. Without a viewer title or an LLM headline we can't say truthfully what the
+        # clip shows, so it isn't posted.
+        c.execute("UPDATE clip SET status='discarded' WHERE id=%s", (clip_id,))
+        c.execute(
+            "UPDATE moment SET status='discarded', reason='no truthful headline' WHERE id=%s",
+            (w["moment_id"],),
+        )
+        return {"discarded": "no truthful headline"}
     lay = stream_layout(c, w["stream_id"], w["path"])
     full = media.decode_frames(w["path"], fps=5, width=640)
     rng = random.Random(rng_seed if rng_seed is not None else clip_id)
