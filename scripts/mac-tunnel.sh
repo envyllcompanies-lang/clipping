@@ -8,6 +8,9 @@ mkdir -p var
 cloudflared tunnel --no-autoupdate --url http://localhost:8000 2>&1 | while IFS= read -r line; do
   echo "$line"
   url="$(echo "$line" | grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' | head -1)"
+  case "$line" in  # Cloudflare dropped this quick tunnel: stop retrying it; launchd restarts us with a new one
+    *"Tunnel not found"*) pkill -f "cloudflared tunnel --no-autoupdate --url" ;;
+  esac
   if [ -n "$url" ]; then
     echo "$url" > var/public_url
     echo "public address: $url"

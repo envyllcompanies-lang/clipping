@@ -241,6 +241,33 @@ def token_refresh(c: psycopg.Connection) -> None:
     credentials.refresh_all(c, oauth.refreshers())
 
 
+@periodic("server", "tunnel_watch", 60)
+def tunnel_watch(c: psycopg.Connection) -> None:
+    from clipping.core import tunnel
+
+    did = tunnel.heal()
+    if did == "restarted":
+        db.alert(c, "tunnel", "public tunnel was dead; restarted it for a new address", "quick")
+    if did == "ok":
+        # Meta posts that failed only because the video URL was unreachable get one more go, once each
+        rows = db.all_(
+            c,
+            """UPDATE post p SET status='scheduled', attempts=0, error=NULL, upload_session=NULL,
+                   scheduled_at=now() + (row_number_over.n * interval '4 minutes'),
+                   fields = COALESCE(p.fields,'{}'::jsonb) || '{"_revived": true}'::jsonb
+                 FROM (SELECT p2.id, row_number() OVER (ORDER BY p2.id) n FROM post p2
+                         JOIN clip_version cv ON cv.id=p2.clip_version_id
+                        WHERE p2.status='failed_permanent' AND p2.platform IN ('instagram','threads')
+                          AND (p2.error LIKE '%%2207077%%' OR p2.error='UNKNOWN')
+                          AND p2.created_at > now() - interval '2 days'
+                          AND NOT COALESCE(p2.fields ? '_revived', false)
+                          AND cv.path IS NOT NULL AND cv.status NOT IN ('media_deleted','pulled')) row_number_over
+                WHERE p.id=row_number_over.id RETURNING p.id""",
+        )
+        for r in rows:
+            c.execute("INSERT INTO post_transition(post_id,to_status) VALUES (%s,'scheduled')", (r["id"],))
+
+
 @periodic("server", "scheduler", 60)
 def scheduler(c: psycopg.Connection) -> None:
     from clipping.publish import framework

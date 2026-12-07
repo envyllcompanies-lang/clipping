@@ -237,7 +237,11 @@ def run_post(c: psycopg.Connection, post_id: int, adapters: dict, now: dt.dateti
                     transition(c, post_id, "processing", None, platform_post_id=existing)
                     return "processing"
             if ad.needs_public_url and not payload.public_url and not post["upload_session"]:
+                from clipping.core import tunnel
                 from clipping.storage import bucket
+
+                if not tunnel.healthy():  # the platform could not fetch the video: wait, don't burn the post
+                    return post["status"]
 
                 payload.public_url = bucket.put_public(c, clip["path"], clip["id"])
             transition(c, post_id, "uploading", None, attempts=post["attempts"] + 1)
