@@ -75,8 +75,8 @@ def vod_fetch(c: psycopg.Connection, p: dict) -> dict:
             WHERE type IN ('audio_clean','transcribe','events','build') AND status IN ('queued','running')
               AND updated_at > now() - interval '3 hours'""",
     )
-    if waiting >= 3:  # a few short pieces on disk at a time; each is deleted once rendered
-        raise jobs.Deferred(f"{waiting} VOD windows waiting to be processed", 300)
+    if waiting >= 4:  # a few short pieces on disk at a time; each is deleted once rendered
+        raise jobs.Deferred(f"{waiting} VOD windows waiting to be processed", 60)
     vod_start = dt.datetime.fromisoformat(p["vod_start"])
     sid = db.scalar(
         c,
