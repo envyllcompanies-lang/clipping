@@ -22,15 +22,33 @@ PII = [
 ]
 
 
-
 # --- headline quality (owner checklist: catchy, well written, specific to the clip) ---------------------------
 GENERIC_HOOKS = re.compile(
     r"(was not ready for gta|is something else|pure chaos|who saw this coming|did that really just happen|"
     r"gta 6 got .* like|you won'?t believe|wait for it|insane moment|crazy moment)",
     re.I,
 )
-_WEAK_END = {"a", "an", "the", "and", "or", "but", "to", "of", "in", "on", "i'm", "im", "is", "was", "with", "for", "at", "my"}
-_EMOJI = re.compile("[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F]")
+_WEAK_END = {
+    "a",
+    "an",
+    "the",
+    "and",
+    "or",
+    "but",
+    "to",
+    "of",
+    "in",
+    "on",
+    "i'm",
+    "im",
+    "is",
+    "was",
+    "with",
+    "for",
+    "at",
+    "my",
+}
+_EMOJI = re.compile("[\U0001f000-\U0001faff\u2600-\u27bf\ufe0f]")
 
 
 def headline_issues(text: str) -> list[str]:
@@ -65,7 +83,70 @@ def clean_viewer_title(title: str | None, creator: str = "") -> str | None:
     if t.lower() == creator.lower():
         return None
     t = t[0].upper() + t[1:]
+    if _reaction_only(t, creator):
+        return None
     return None if headline_issues(t) else t
+
+
+_REACTION = {
+    "that",
+    "this",
+    "was",
+    "is",
+    "so",
+    "bro",
+    "bruh",
+    "insane",
+    "crazy",
+    "wild",
+    "wtf",
+    "omg",
+    "wow",
+    "lol",
+    "lmao",
+    "what",
+    "holy",
+    "funny",
+    "clip",
+    "moment",
+    "thoughts",
+    "vs",
+    "op",
+    "1v1",
+    "w",
+    "l",
+    "the",
+    "a",
+    "it",
+    "just",
+    "happened",
+    "real",
+    "fr",
+    "nah",
+    "yo",
+    "dude",
+    "man",
+    "ok",
+    "okay",
+    "why",
+    "how",
+    "best",
+    "worst",
+    "ever",
+    "goat",
+}
+
+
+def _reaction_only(title: str, creator: str = "") -> bool:
+    """'THAT WAS INSANE' / '1v1 vs op thoughts': viewer titles that say nothing about what happens. A headline needs
+    a subject (who or what) or the viewer has no reason to watch."""
+    words = [re.sub(r"[^\w']", "", w).lower() for w in title.split()]
+    words = [w for w in words if w]
+    if creator and any(creator.lower().startswith(w) or w == creator.lower() for w in words if len(w) > 2):
+        return False
+    content = [w for w in words if w not in _REACTION]
+    return len(content) < 2
+
 
 def cfg() -> dict:
     return config.load("packaging.yaml")
@@ -393,8 +474,14 @@ def package(
     if not base and headline_issues(tpl["hook_text"]):  # weak template hook: try other variants
         for k in range(1, 8):
             alt = template_package(
-                words, plan, language=language, creator=creator, platform=platform, channel=channel,
-                recent=recent, rng=random.Random(seed + k),
+                words,
+                plan,
+                language=language,
+                creator=creator,
+                platform=platform,
+                channel=channel,
+                recent=recent,
+                rng=random.Random(seed + k),
             )
             if not headline_issues(alt["hook_text"]):
                 tpl = alt
