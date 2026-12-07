@@ -338,6 +338,10 @@ def render(
                 *encoder_args(enc),
                 "-r",
                 str(fps),
+                "-fps_mode",
+                "cfr",  # constant frame rate (no stutter on upload)
+                "-g",
+                str(max(1, int(round(fps / 2)))),  # YouTube spec: closed GOP of half the frame rate
                 "-c:a",
                 "aac",
                 "-b:a",

@@ -13,7 +13,7 @@ pacing:
   zoom_amount: 1.15
   dead_air_s: 1.0   # only real dead air, and only when nothing happens on screen
 hook:
-  cold_open_share: 0.85
+  cold_open_share: 0.0   # no teaser-then-rewind: the clip plays straight through (owner: choppy); the headline is the hook
   hook_s: 2.0
   hook_text_s: 2.5
   transition: whoosh

@@ -43,6 +43,8 @@ class Candidate:
     kind: str
 
 
+REACTION_MIN_S = 3.0  # seconds kept after the payoff, at least
+REACTION_MAX_S = 10.0  # and at most, before the end must land
 MIN_STORY_WORDS = 15  # words spoken in a clip with no detected game event
 
 
@@ -91,14 +93,13 @@ def start_candidates(inp: Inputs, pay: float, lo_s: float, hi_s: float) -> list[
 
 
 def end_candidates(inp: Inputs, pay: float, kind: str) -> list[Candidate]:
-    hold_lo = 1.0 if kind in LONG_HOLD else 0.5
-    hold_hi = 3.0 if kind in LONG_HOLD else 2.0
-    if kind in ("peak", "middle"):  # payoff estimated from the heatmap curve (+-2-3 s): leave room after it
-        hold_lo, hold_hi = 3.0, 5.0
+    # Keep the whole reaction: end at least 3 s after the payoff, up to ~10 s while the streamer is still reacting
+    # (research 2026-12-07: detectors fire at the payoff; the reaction is what makes a moment complete).
+    hold_lo, hold_hi = REACTION_MIN_S, REACTION_MAX_S
     ws = inp.words
     out = []
     after = [w for w in ws if w["start"] >= pay - 0.2]
-    for i, w in enumerate(after[:12]):  # end within one sentence after the payoff
+    for i, w in enumerate(after[:40]):  # end on a sentence end inside the reaction
         nxt = after[i + 1] if i + 1 < len(after) else None
         if pay + hold_lo <= w["end"] + 0.1 <= pay + hold_hi + 2.5 and (
             w["word"].endswith(SENT_END) or nxt is None or nxt["start"] - w["end"] > MAX_GAP_SILENCE
@@ -211,7 +212,7 @@ def dead_air_cuts(inp: Inputs, s: float, e: float, min_gap: float) -> list[tuple
     cuts = []
     ws = [w for w in inp.words if s <= w["start"] and w["end"] <= e]
     for a, b in zip(ws, ws[1:], strict=False):
-        gap0, gap1 = a["end"] + 0.08, b["start"] - 0.08
+        gap0, gap1 = a["end"] + 0.40, b["start"] - 0.25  # keep 0.4 s after speech, 0.25 s before the next
         if gap1 - gap0 >= min_gap:
             act = inp.activity
             # no activity signal means we can't tell a pause from action on screen: keep it (cutting every gap in
@@ -221,7 +222,13 @@ def dead_air_cuts(inp: Inputs, s: float, e: float, min_gap: float) -> list[tuple
             )
             if quiet:
                 cuts.append((round(gap0, 3), round(gap1, 3)))
-    return cuts
+    # never leave a kept piece shorter than 1 s between two cuts (that is what reads as choppy)
+    kept, last_end = [], s
+    for a, b in cuts:
+        if a - last_end >= 1.0:
+            kept.append((a, b))
+            last_end = b
+    return kept
 
 
 def emphasis(
