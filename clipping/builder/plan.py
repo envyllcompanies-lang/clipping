@@ -43,6 +43,9 @@ class Candidate:
     kind: str
 
 
+MIN_STORY_WORDS = 15  # words spoken in a clip with no detected game event
+
+
 def payoff(inp: Inputs) -> tuple[float, str, int | None]:
     """Game event > heatmap peak (audio spike aligned with chat peak) > LLM punchline (set later)."""
     best = None
@@ -263,6 +266,11 @@ def build_version(inp: Inputs, style: dict, version: str, c=None) -> dict | None
     if pick is None:
         return None
     s, e = pick
+    # Owner rule: post a full moment where something you can describe actually happens. Without a detected game
+    # event the transcript has to carry it (a setup and a reaction, not a fragment).
+    spoken = [w for w in inp.words if s.t <= w["start"] <= e.t]
+    if kind not in EVENT_PRIORITY and len(spoken) < MIN_STORY_WORDS:
+        return None
     hook = None
     if style["hook"]["cold_open_share"] >= 0.5:
         if chosen_llm and chosen_llm.get("hook"):

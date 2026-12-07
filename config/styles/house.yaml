@@ -4,7 +4,7 @@
 name: house
 source: defaults + owner reference screenshot (not measured)
 length:
-  short: {target: 20, min: 8, max: 40}   # top GTA 6 streamer Shorts watched 2026-12-07 ran 9-30 s (best: 9-13 s)
+  short: {target: 35, min: 20, max: 60}   # owner 2026-12-07: full moments - setup, what happens, reaction; never cut short
   long: {target: 75, min: 61, max: 90}
 pacing:
   cuts_per_10s: 2.0

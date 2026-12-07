@@ -307,9 +307,7 @@ def plan(
     Wc, Hc = CANVAS
     sx = lay.width / frames.shape[2]
     sy = lay.height / frames.shape[1]
-    cuts_idx = [int(round(t * fps)) for t in (scene_cuts or [])]
     gx, gy, gw, gh = lay.game
-    small_rect = (int(gx / sx), int(gy / sy), max(1, int(gw / sx)), max(1, int(gh / sy)))
     excl = None
     if lay.facecam:
         fxc, fyc, fwc, fhc = lay.facecam
@@ -317,7 +315,6 @@ def plan(
         excl[int(fyc / sy) : int((fyc + fhc) / sy), int(fxc / sx) : int((fxc + fwc) / sx)] = True
     if lay.overlay_mask is not None and lay.overlay_mask.shape == frames.shape[1:3]:
         excl = lay.overlay_mask if excl is None else (excl | lay.overlay_mask)
-    tg = motion_targets(frames, fps, small_rect, excl) * np.array([sx, sy])
     band_h = int(Hc * caption_size_pct * 1.25 * caption_lines)
     avoid_boxes = [lay.facecam] if lay.facecam else []
     if lay.overlay_mask is not None:
@@ -392,13 +389,14 @@ def plan(
             gcw = int(gch * Wc / game_h)
             if gcw > gw:
                 gcw, gch = gw, int(gw * game_h / Wc)
-        path = smooth_path(tg, fps, cuts_idx, max_speed=0.25 * lay.width)
+        # Gameplay stays centered and still (owner: the panning crop swayed side to side). GTA's third-person
+        # camera already keeps the player in the middle of the frame.
+        center = np.array([lay.game[0] + lay.game[2] / 2, lay.game[1] + lay.game[3] / 2])
         kfs = [
             {
-                "t": round(i / fps + time_offset, 3),
-                "box": list(avoid_box(crop_box(p, gcw, gch, lay.game), lay.facecam, lay.game)),
+                "t": round(time_offset, 3),
+                "box": list(avoid_box(crop_box(center, gcw, gch, lay.game), lay.facecam, lay.game)),
             }
-            for i, p in enumerate(path)
         ]
         panels.append({"name": "game", "dst": [0, cam_h, Wc, game_h], "keyframes": kfs})
         seam = cam_h
@@ -415,11 +413,8 @@ def plan(
         gcw = int(gch * Wc / Hc)
         if gcw > gw:  # keep the 9:16 shape when the game region is narrow
             gcw, gch = gw, int(gw * Hc / Wc)
-        path = smooth_path(tg, fps, cuts_idx, max_speed=0.25 * lay.width)
-        kfs = [
-            {"t": round(i / fps + time_offset, 3), "box": list(crop_box(p, gcw, gch, lay.game))}
-            for i, p in enumerate(path)
-        ]
+        center = np.array([lay.game[0] + lay.game[2] / 2, lay.game[1] + lay.game[3] / 2])  # centered, no sway
+        kfs = [{"t": round(time_offset, 3), "box": list(crop_box(center, gcw, gch, lay.game))}]
         panels.append({"name": "game", "dst": [0, 0, Wc, Hc], "keyframes": kfs})
         face_dst = None
         if layout == "small_cam" and lay.facecam:
@@ -438,11 +433,7 @@ def plan(
         mid = int(Hc * 0.55)
         band = [mid - band_h // 2, mid + band_h // 2]
     zooms = []
-    speeds = np.r_[0, np.linalg.norm(np.diff(path, axis=0), axis=1) * fps]
     for t in emphasis_t or []:
-        i = int(np.clip(round((t - time_offset) * fps), 0, len(path) - 1))
-        if speeds[i] > 0.15 * lay.width:  # no zooms during fast pans
-            continue
         if zooms and t - zooms[-1]["t"] < 1.5:
             continue
         zooms.append(
@@ -452,7 +443,10 @@ def plan(
                 "in_s": 0.2,
                 "hold_s": 0.6,
                 "out_s": 0.3,
-                "toward": [round(float(tg[i][0]), 1), round(float(tg[i][1]), 1)],
+                "toward": [
+                    round(float(center[0]), 1),
+                    round(float(center[1]), 1),
+                ],  # straight in, no sideways drift
             }
         )
     safe = {

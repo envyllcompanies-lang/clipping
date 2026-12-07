@@ -50,6 +50,10 @@ def vod_fetch_check(c: psycopg.Connection, p: dict) -> dict:
     return {"requested": bool(req)}
 
 
+CONTEXT_BEFORE_S = 20  # seconds of setup fetched before a viewer clip
+CONTEXT_AFTER_S = 15  # and of reaction after it
+
+
 @handler("server", "vod_fetch")
 def vod_fetch(c: psycopg.Connection, p: dict) -> dict:
     """Pull only the VOD range around a strong viewer clip (doc 04) and feed it to the pipeline as a window.
@@ -126,23 +130,32 @@ def vod_fetch(c: psycopg.Connection, p: dict) -> dict:
         1.0,
         "viewer clip (VOD): " + (p.get("clip_title") or "")[:120],
     )
-    if clip_id:  # fetch the clip itself: footage is exactly what was clipped, window == moment
-        start_s, dur = c_start, c_dur
+    # Fetch the viewer clip's span with context around it (owner: full moments, not clippings): the setup before
+    # and the reaction after let the builder start and end on whole sentences. The moment stays the clip's span.
+    # Subscriber-only or deleted VODs can't be fetched: then the clip itself.
+    start_s, dur = (
+        max(0.0, c_start - CONTEXT_BEFORE_S),
+        c_dur + min(c_start, CONTEXT_BEFORE_S) + CONTEXT_AFTER_S,
+    )
     a, b = vod_start + dt.timedelta(seconds=start_s), vod_start + dt.timedelta(seconds=start_s + dur)
     wid = db.scalar(
         c, """INSERT INTO "window"(moment_id,start_utc,end_utc) VALUES (%s,%s,%s) RETURNING id""", mid, a, b
     )
     out = files.managed("windows") / f"w{wid}.ts"
     tmp = out.with_suffix(".part.ts")
-    r = subprocess.run(
-        clips.clip_command(clip_id, str(tmp))
-        if clip_id
-        else clips.vod_range_command(p["video_id"], start_s, dur, str(tmp)),
-        shell=True,
-        capture_output=True,
-        text=True,
-        timeout=max(300, dur * 4),
-    )
+
+    def fetch(cmd: str, secs: float):
+        return subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=max(300, secs * 4))
+
+    r = fetch(clips.vod_range_command(p["video_id"], start_s, dur, str(tmp)), dur)
+    if (r.returncode or not tmp.exists() or tmp.stat().st_size < 50_000) and clip_id:
+        tmp.unlink(missing_ok=True)
+        start_s, dur = c_start, c_dur
+        c.execute(
+            """UPDATE "window" SET start_utc=%s, end_utc=%s WHERE id=%s""",
+            (vod_start + dt.timedelta(seconds=start_s), vod_start + dt.timedelta(seconds=start_s + dur), wid),
+        )
+        r = fetch(clips.clip_command(clip_id, str(tmp)), dur)
     if r.returncode or not tmp.exists() or tmp.stat().st_size < 50_000:
         c.execute("""UPDATE "window" SET status='unrecoverable' WHERE id=%s""", (wid,))
         tmp.unlink(missing_ok=True)
