@@ -209,7 +209,9 @@ def load_all() -> None:
                 raise
 
 
-JOB_WATCHDOG_S = 45 * 60  # a single job longer than this is stuck (hung download/subprocess): exit, launchd relaunches
+JOB_WATCHDOG_S = (
+    15 * 60
+)  # a single job longer than this is stuck (hung download/subprocess): exit, launchd relaunches
 _job_started: list[float] = [0.0]
 
 
@@ -219,7 +221,15 @@ def _start_watchdog(name: str) -> None:
             time.sleep(30)
             t0 = _job_started[0]
             if t0 and time.time() - t0 > JOB_WATCHDOG_S:
-                log.error("%s: job running %.0f min, assuming it is stuck; exiting for a relaunch", name, (time.time() - t0) / 60)
+                log.error(
+                    "%s: job running %.0f min, assuming it is stuck; exiting for a relaunch",
+                    name,
+                    (time.time() - t0) / 60,
+                )
+                import faulthandler
+                import sys
+
+                faulthandler.dump_traceback(file=sys.stderr, all_threads=True)  # where it hung, for the log
                 os._exit(3)
 
     threading.Thread(target=run, name="job-watchdog", daemon=True).start()

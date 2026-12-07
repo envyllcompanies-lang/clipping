@@ -243,6 +243,35 @@ def token_refresh(c: psycopg.Connection) -> None:
     credentials.refresh_all(c, oauth.refreshers())
 
 
+@periodic("server", "stuck_jobs", 120)
+def stuck_jobs(c: psycopg.Connection) -> None:
+    """A worker on this machine whose job has run over 15 minutes is hung (a 30 s clip transcribes in seconds): stop
+    it so launchd relaunches it on current code. Its lease then expires and the job is retried."""
+    import os
+    import signal
+    import socket
+
+    host = socket.gethostname()
+    for r in db.all_(
+        c,
+        """SELECT id, type, locked_by FROM job WHERE status='running' AND updated_at < now() - interval '15 minutes'
+            AND locked_by LIKE %s""",
+        f"%:{host}:%",
+    ):
+        try:
+            pid = int(r["locked_by"].rsplit(":", 1)[1])
+            if pid != os.getpid():
+                os.kill(pid, signal.SIGKILL)
+                db.alert(
+                    c,
+                    "stuck_job",
+                    f"job {r['id']} ({r['type']}) hung over 15 min; restarted its worker",
+                    str(r["id"]),
+                )
+        except (ValueError, ProcessLookupError, PermissionError):
+            pass
+
+
 @periodic("server", "tunnel_watch", 60)
 def tunnel_watch(c: psycopg.Connection) -> None:
     from clipping.core import tunnel
