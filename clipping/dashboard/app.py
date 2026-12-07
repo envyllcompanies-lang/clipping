@@ -325,7 +325,9 @@ def clips(c=Depends(conn), user=Depends(owner)):
                 r["handle"],
                 r["key"],
                 vs,
-                btn("pull_clip", "Pull everywhere", True, clip_id=r["id"])
+                btn("unschedule_clip", "Unschedule", clip_id=r["id"])
+                + " "
+                + btn("pull_clip", "Pull everywhere (deletes live posts)", True, clip_id=r["id"])
                 + " "
                 + btn("requeue_clip", "Re-queue", clip_id=r["id"])
                 + " "

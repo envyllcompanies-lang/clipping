@@ -11,7 +11,7 @@ pacing:
   median_shot_s: 3.5
   zooms_per_10s: 2.5
   zoom_amount: 1.15
-  dead_air_s: 0.4
+  dead_air_s: 1.0   # only real dead air, and only when nothing happens on screen
 hook:
   cold_open_share: 0.85
   hook_s: 2.0

@@ -50,6 +50,21 @@ def vod_fetch_check(c: psycopg.Connection, p: dict) -> dict:
     return {"requested": bool(req)}
 
 
+def _is_gta6_clip(clip_id: str) -> bool:
+    """Ask Twitch which game the clip was made in (creators play other games on the same stream). Unknown -> allow."""
+    from clipping.radar.sources import TwitchHelix
+
+    api = TwitchHelix.from_env()
+    gid = config.game().get("twitch_id")
+    if not api or not gid:
+        return True
+    try:
+        data = api.get("clips", {"id": clip_id}).get("data") or []
+    except Exception:  # noqa: BLE001
+        return True
+    return not data or str(data[0].get("game_id")) == str(gid)
+
+
 CONTEXT_BEFORE_S = 20  # seconds of setup fetched before a viewer clip
 CONTEXT_AFTER_S = 15  # and of reaction after it
 
@@ -118,6 +133,10 @@ def vod_fetch(c: psycopg.Connection, p: dict) -> dict:
                 float(row["duration"] or c_dur),
             )
             p = p | {"clip_title": row["title"]}
+    if not clip_id:  # no viewer clip here, so nothing proves the streamer was playing GTA 6 at this point
+        return {"skipped": "no viewer clip to confirm the game"}
+    if not _is_gta6_clip(clip_id):
+        return {"skipped": "clip is from another game"}
     mid = db.scalar(
         c,
         """INSERT INTO moment(stream_id,start_s,end_s,peak_s,signals,score,status,reason)
@@ -345,6 +364,22 @@ def scheduler(c: psycopg.Connection) -> None:
                   AND created_at BETWEEN '2026-12-07 20:00+00' AND '2026-12-07 20:30+00'"""
         )
         db.set_flag(c, "cancel_weed_deletes", "2026-12-07")
+    if db.get_flag(c, "weed_short_v2") != "done":
+        # the weeding pull also asked the owner to delete Instagram/Threads posts by hand: withdraw those tasks
+        c.execute(
+            """DELETE FROM fallback_task WHERE kind='manual_delete'
+                AND created_at BETWEEN '2026-12-07 20:00+00' AND '2026-12-07 20:30+00'"""
+        )
+        # clips cut too short before the full-moment fix: stop their scheduled posts, leave live ones up
+        from clipping.gate import takedown
+
+        for r in db.all_(
+            c,
+            """SELECT DISTINCT cv.clip_id FROM post p JOIN clip_version cv ON cv.id=p.clip_version_id
+                WHERE p.status IN ('scheduled','retry_wait') AND cv.duration_s < 18""",
+        ):
+            takedown.unschedule_clip(c, r["clip_id"], "too short (owner: full moments)")
+        db.set_flag(c, "weed_short_v2", "done")
     if db.get_flag(c, "reslot_done") != "10min-v2":  # once, after the move to 10-minute slots
         framework.reslot(c)
         db.set_flag(c, "reslot_done", "10min-v2")

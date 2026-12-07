@@ -20,3 +20,9 @@ def test_spoken_story_makes_a_full_length_clip():
     inp = bp.Inputs(70.0, _words(70), peak_t=40.0)
     p = bp.build_version(inp, profiles.load("house"), "short")
     assert p is not None and p["length"] >= 20
+
+
+def test_pauses_not_cut_without_activity_signal():
+    inp = bp.Inputs(70.0, _words(30, step=2.0), peak_t=40.0)  # 1.5 s gaps between words
+    p = bp.build_version(inp, profiles.load("house"), "short")
+    assert p is not None and not p["dead_air_cuts"] and p["length"] >= 20

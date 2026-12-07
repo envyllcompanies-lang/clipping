@@ -136,7 +136,7 @@ def discover(
     return len(clips)
 
 
-def per_creator(c: psycopg.Connection, api, now: dt.datetime | None = None) -> int:
+def per_creator(c: psycopg.Connection, api, now: dt.datetime | None = None, gid: str | None = None) -> int:
     n = 0
     for cr in db.all_(
         c,
@@ -144,6 +144,8 @@ def per_creator(c: psycopg.Connection, api, now: dt.datetime | None = None) -> i
                            WHERE cr.platform='twitch' AND cs.date >= current_date - 1 AND cs.selected""",
     ):
         for cl in api.clips(broadcaster_id=cr["platform_id"], max_items=200):
+            if gid and str(cl.get("game_id", gid)) != str(gid):  # their clips from other games
+                continue
             upsert_clip(c, cl, now=now)
             n += 1
     return n

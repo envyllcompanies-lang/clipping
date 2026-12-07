@@ -214,7 +214,11 @@ def dead_air_cuts(inp: Inputs, s: float, e: float, min_gap: float) -> list[tuple
         gap0, gap1 = a["end"] + 0.08, b["start"] - 0.08
         if gap1 - gap0 >= min_gap:
             act = inp.activity
-            quiet = act is None or float(np.max(act[int(gap0) : int(np.ceil(gap1)) + 1], initial=0)) < 0.3
+            # no activity signal means we can't tell a pause from action on screen: keep it (cutting every gap in
+            # speech turned 25 s moments into choppy 9 s clips)
+            quiet = (
+                act is not None and float(np.max(act[int(gap0) : int(np.ceil(gap1)) + 1], initial=0)) < 0.3
+            )
             if quiet:
                 cuts.append((round(gap0, 3), round(gap1, 3)))
     return cuts
@@ -291,6 +295,12 @@ def build_version(inp: Inputs, style: dict, version: str, c=None) -> dict | None
         cur = b
     segments.append({"start": round(cur, 3), "end": round(e.t, 3), "role": "body"})
     length = sum(x["end"] - x["start"] for x in segments)
+    if length < L["min"]:  # never trim a full moment below the minimum: drop the cuts instead
+        segments = ([segments[0]] if hook else []) + [
+            {"start": round(s.t, 3), "end": round(e.t, 3), "role": "body"}
+        ]
+        cuts = []
+        length = sum(x["end"] - x["start"] for x in segments)
     w_in = [w for w in inp.words if s.t <= w["start"] <= e.t]
     return {
         "version": version,

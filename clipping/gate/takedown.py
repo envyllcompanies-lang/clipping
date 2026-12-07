@@ -22,7 +22,12 @@ def pull_clip(c: psycopg.Connection, clip_id: int, reason: str = "pulled from da
     return pull_clips(c, "cl.id=%s", (clip_id,), reason)
 
 
-def pull_clips(c: psycopg.Connection, where: str, args: tuple, reason: str) -> dict:
+def unschedule_clip(c: psycopg.Connection, clip_id: int, reason: str = "unscheduled from dashboard") -> dict:
+    """Stop a clip's posts that haven't gone out yet; posts already live stay up."""
+    return pull_clips(c, "cl.id=%s", (clip_id,), reason, live=False)
+
+
+def pull_clips(c: psycopg.Connection, where: str, args: tuple, reason: str, live: bool = True) -> dict:
     posts = db.all_(
         c,
         f"""SELECT p.* FROM post p JOIN clip_version cv ON cv.id=p.clip_version_id JOIN clip cl ON cl.id=cv.clip_id
@@ -38,7 +43,7 @@ def pull_clips(c: psycopg.Connection, where: str, args: tuple, reason: str) -> d
                 (p["id"], p["status"], reason),
             )
             cancelled += 1
-        elif p["status"] in ("live", "processing", "uploading"):
+        elif live and p["status"] in ("live", "processing", "uploading"):
             if p["platform"] in NO_API_DELETE:
                 c.execute(
                     "INSERT INTO fallback_task(post_id,platform,kind,details) VALUES (%s,%s,'manual_delete',%s)",

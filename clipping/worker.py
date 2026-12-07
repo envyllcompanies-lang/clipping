@@ -72,7 +72,7 @@ def clips_hourly(c: psycopg.Connection) -> None:
     if not api or not gid:
         return
     clips.discover(c, api, gid)
-    clips.per_creator(c, api)
+    clips.per_creator(c, api, gid=gid)
     clips.map_to_utc(c, api)
 
 

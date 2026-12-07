@@ -45,6 +45,8 @@ def _exec(c: psycopg.Connection, kind: str, a: dict) -> dict:
             "UPDATE channel SET config = config || %s WHERE id=%s",
             (db.j({"posting_slots": a["slots"]}), a["channel_id"]),
         )
+    elif kind == "unschedule_clip":
+        return takedown.unschedule_clip(c, a["clip_id"])
     elif kind == "pull_clip":
         return takedown.pull_clip(c, a["clip_id"], a.get("reason", "pulled from dashboard"))
     elif kind == "block_creator":
