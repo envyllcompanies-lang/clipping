@@ -83,10 +83,18 @@ def clean_viewer_title(title: str | None, creator: str = "") -> str | None:
     if t.lower() == creator.lower():
         return None
     t = t[0].upper() + t[1:]
-    if _reaction_only(t, creator):
+    if _reaction_only(t, creator) or STREAM_TITLE.search(title):
         return None
     return None if headline_issues(t) else t
 
+
+# Clips titled with the stream's own title ("Carmen · Grand Theft Auto VI", "⭐ GTA + RIVALS LATER? ⭐", "FINALLY
+# STARTING CH. 2", "!discord !prime") say nothing about the moment.
+STREAM_TITLE = re.compile(
+    r"(grand theft auto|·|⭐|★|\||!\w+|\bch(apter)?\.? ?\d|\bday \d+|\bpart \d+|\bep(isode)?\.? ?\d|\blive\b|"
+    r"\bstream(ing)?\b|\bstarting\b|\bsub(s|scribe)\b|\bdrops?\b|^~|~$)",
+    re.I,
+)
 
 _REACTION = {
     "that",
