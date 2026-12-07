@@ -120,6 +120,11 @@ def next_slot(c: psycopg.Connection, account: dict, ch_cfg: dict, now: dt.dateti
             now,
         )
     ]
+    # Spread each account's daily allowance over the posting day instead of front-loading it: with slots every
+    # 10 minutes, a 27-post cap would otherwise be spent by noon and the page would go quiet for the evening.
+    slots = slot_times(ch_cfg, now.date(), account["id"])
+    span_min = (max(slots) - min(slots)).total_seconds() / 60 if len(slots) > 1 else 24 * 60
+    spacing = max(SPACING_MIN, span_min / max(1, warmup_cap(account, ch_cfg, now)))
     for d in range(0, 4):
         day = (now + dt.timedelta(days=d)).date()
         day_count = sum(1 for t in taken if t.date() == day)
@@ -128,7 +133,7 @@ def next_slot(c: psycopg.Connection, account: dict, ch_cfg: dict, now: dt.dateti
         for t in slot_times(ch_cfg, day, account["id"]):
             if t < now:
                 continue
-            if all(abs((t - x).total_seconds()) >= SPACING_MIN * 60 for x in taken):
+            if all(abs((t - x).total_seconds()) >= spacing * 60 for x in taken):
                 return t
     return None
 

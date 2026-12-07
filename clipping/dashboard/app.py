@@ -401,6 +401,30 @@ def posted(c=Depends(conn), user=Depends(owner)):
     )
 
 
+@app.get("/posts", response_class=HTMLResponse)
+def posts(c=Depends(conn), user=Depends(owner)):
+    """Every post that is not live yet or failed, with its next attempt and last error (posting problems at a glance)."""
+    rows = [
+        [
+            p["id"],
+            p["key"],
+            p["platform"],
+            p["status"],
+            str(p["scheduled_at"])[:16],
+            p["attempts"],
+            (p["error"] or "")[:300],
+        ]
+        for p in db.all_(
+            c,
+            """SELECT p.*, ch.key FROM post p JOIN account a ON a.id=p.account_id JOIN channel ch ON ch.id=a.channel_id
+                WHERE p.status <> 'live' ORDER BY (p.status LIKE 'failed%%') DESC, p.scheduled_at LIMIT 150""",
+        )
+    ]
+    return table(
+        user, "Posts", ["ID", "Channel", "Platform", "Status", "Scheduled", "Tries", "Last error"], rows
+    )
+
+
 @app.get("/channels", response_class=HTMLResponse)
 def channels(c=Depends(conn), user=Depends(owner)):
     rows = []
@@ -651,7 +675,13 @@ def storage(c=Depends(conn), user=Depends(owner)):
 def queue_page(c=Depends(conn), user=Depends(owner)):
     """Job queue by type and status, with the newest error per type, to see what's stuck."""
     rows = [
-        [r["type"], r["status"], r["n"], str(r["oldest"])[:16], (r["err"] or "")[:120] + " … " + (r["err"] or "")[-400:]]
+        [
+            r["type"],
+            r["status"],
+            r["n"],
+            str(r["oldest"])[:16],
+            (r["err"] or "")[:120] + " … " + (r["err"] or "")[-400:],
+        ]
         for r in db.all_(
             c,
             """SELECT type, status, count(*) n, min(created_at) oldest,

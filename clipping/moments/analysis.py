@@ -72,6 +72,9 @@ def _z(x: np.ndarray) -> np.ndarray:
 
 
 def _smooth(x: np.ndarray, k: int) -> np.ndarray:
+    # np.convolve(mode="same") returns max(len(x), k) samples: a clip shorter than the kernel (a 8-9 s Twitch clip
+    # against a 10 s window) came back longer than its other signals and broke every later sum.
+    k = max(1, min(k, len(x)))
     return np.convolve(x, np.ones(k) / k, mode="same")
 
 

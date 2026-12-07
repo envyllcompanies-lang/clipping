@@ -73,8 +73,10 @@ def reaction_score(comps: dict[str, np.ndarray], b: Baseline, smooth: int = 3) -
     z = zscores(comps, b)
     s = sum(b.weights.get(k, 0) * np.clip(z[k], -3, 8) for k in COMPONENTS)
     if b.style == "deadpan":  # quiet-then-explode: a spike right after relative silence counts extra
-        quiet = np.convolve((z["loud"] < -0.5).astype(float), np.ones(6) / 6, mode="same")
+        k = max(1, min(6, len(s)))
+        quiet = np.convolve((z["loud"] < -0.5).astype(float), np.ones(k) / k, mode="same")
         s = s + 0.5 * np.clip(z["jump"], 0, 8) * np.roll(quiet, 3)
+    smooth = min(smooth, len(s))
     return np.convolve(s, np.ones(smooth) / smooth, mode="same") if smooth > 1 else s
 
 
