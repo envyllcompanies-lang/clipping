@@ -275,6 +275,52 @@ def token_refresh(c: psycopg.Connection) -> None:
     credentials.refresh_all(c, oauth.refreshers())
 
 
+@periodic("server", "disk_report", 3600)
+def disk_report(c: psycopg.Connection) -> None:
+    """Sizes only (no contents) of the biggest folders in the home folder, written to var/logs/disk_report.txt, so
+    space can be freed: macOS lumps most of it under 'System Data'. Runs once per day."""
+    import subprocess
+    import time
+    from pathlib import Path
+
+    from clipping.core import settings
+
+    out = settings.ROOT / "var" / "logs" / "disk_report.txt"
+    if out.exists() and time.time() - out.stat().st_mtime < 86400:
+        return
+    home = Path.home()
+    targets = [str(p) for p in home.iterdir()] + [str(p) for p in (home / "Library").iterdir()]
+    targets += (
+        [str(p) for p in (home / "Library" / "Application Support").iterdir()]
+        if (home / "Library" / "Application Support").exists()
+        else []
+    )
+    targets += (
+        [str(p) for p in (home / "Library" / "Containers").iterdir()]
+        if (home / "Library" / "Containers").exists()
+        else []
+    )
+    targets += ["/opt/homebrew", "/private/var/folders", "/Library/Caches"]
+    try:
+        r = subprocess.run(["du", "-sk", *targets], capture_output=True, text=True, timeout=900)
+        rows = []
+        for line in r.stdout.splitlines():
+            kb, _, path = line.partition("\t")
+            if kb.isdigit() and int(kb) > 500_000:  # > ~0.5 GB
+                rows.append((int(kb), path))
+        rows.sort(reverse=True)
+        snaps = subprocess.run(
+            ["tmutil", "listlocalsnapshots", "/"], capture_output=True, text=True, timeout=60
+        ).stdout
+        out.write_text(
+            "\n".join(f"{kb / 1048576:7.1f} GB  {path}" for kb, path in rows[:60])
+            + "\n\nlocal Time Machine snapshots:\n"
+            + snaps
+        )
+    except Exception as e:  # noqa: BLE001
+        out.write_text(f"failed: {e!r}")
+
+
 @periodic("server", "clean_work", 600)
 def clean_work(c: psycopg.Connection) -> None:
     """Per-window scratch folders (stems, frames) are only needed while that window is processed: drop any untouched
