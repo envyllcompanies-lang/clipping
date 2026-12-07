@@ -86,29 +86,49 @@ def vod_fetch(c: psycopg.Connection, p: dict) -> dict:
         p["creator_id"],
     )
     start_s, dur = float(p["start_s"]), float(p["duration_s"])
+    # The moment is the viewer clip's own span, not the whole fetched range (the range only adds context/padding).
+    # Older queued requests lack clip_*: derive them from how needs_vod padded the range.
+    pad = config.settings()["recorder"]["window_pad_s"]
+    c_start = float(p.get("clip_start_s", start_s + 45 + pad))
+    c_dur = float(p.get("clip_duration_s", max(10.0, dur - 75 - 2 * pad)))
+    clip_id = p.get("clip_id")
+    if not clip_id:  # older queued requests: find the viewer clip this range was built around
+        row = db.one(
+            c,
+            """SELECT clip_id, vod_offset, duration, title FROM platform_clip WHERE video_id=%s AND vod_offset IS NOT NULL
+                ORDER BY abs(vod_offset - %s) LIMIT 1""",
+            p["video_id"],
+            c_start,
+        )
+        if row and abs(row["vod_offset"] - c_start) < 30:
+            clip_id, c_start, c_dur = row["clip_id"], float(row["vod_offset"]), float(row["duration"] or c_dur)
+            p = p | {"clip_title": row["title"]}
     mid = db.scalar(
         c,
         """INSERT INTO moment(stream_id,start_s,end_s,peak_s,signals,score,status,reason)
-           VALUES (%s,%s,%s,%s,%s,%s,'candidate','viewer clip outside our recordings (VOD)') RETURNING id""",
+           VALUES (%s,%s,%s,%s,%s,%s,'candidate',%s) RETURNING id""",
         sid,
-        start_s,
-        start_s + dur,
-        start_s + dur / 2,
-        db.j({"viewer_clips": 1.0}),
+        c_start,
+        c_start + c_dur,
+        c_start + c_dur / 2,
+        db.j({"viewer_clips": 1.0, "clip_title": p.get("clip_title")}),
         1.0,
+        "viewer clip (VOD): " + (p.get("clip_title") or "")[:120],
     )
+    if clip_id:  # fetch the clip itself: footage is exactly what was clipped, window == moment
+        start_s, dur = c_start, c_dur
     a, b = vod_start + dt.timedelta(seconds=start_s), vod_start + dt.timedelta(seconds=start_s + dur)
     wid = db.scalar(c, """INSERT INTO "window"(moment_id,start_utc,end_utc) VALUES (%s,%s,%s) RETURNING id""", mid, a, b)
     out = files.managed("windows") / f"w{wid}.ts"
     tmp = out.with_suffix(".part.ts")
     r = subprocess.run(
-        clips.vod_range_command(p["video_id"], start_s, dur, str(tmp)),
+        clips.clip_command(clip_id, str(tmp)) if clip_id else clips.vod_range_command(p["video_id"], start_s, dur, str(tmp)),
         shell=True,
         capture_output=True,
         text=True,
         timeout=max(300, dur * 4),
     )
-    if r.returncode or not tmp.exists() or tmp.stat().st_size < 100_000:
+    if r.returncode or not tmp.exists() or tmp.stat().st_size < 50_000:
         c.execute("""UPDATE "window" SET status='unrecoverable' WHERE id=%s""", (wid,))
         tmp.unlink(missing_ok=True)
         raise jobs.PermanentError(f"VOD range fetch failed: {(r.stderr or r.stdout)[-400:]}")

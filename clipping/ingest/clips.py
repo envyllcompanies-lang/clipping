@@ -194,6 +194,11 @@ def vod_range_command(video_id: str, start_s: float, duration_s: float, out_ts: 
     )
 
 
+def clip_command(clip_id: str, out_ts: str) -> str:
+    """Download the viewer clip itself (exact footage the title describes; under a minute, small)."""
+    return f"streamlink -o {shlex.quote(out_ts)} https://clips.twitch.tv/{shlex.quote(clip_id)} best"
+
+
 def needs_vod(c: psycopg.Connection, clip_row: int) -> dict | None:
     """A strong clip outside any recording -> VOD pull request (window around the clip), if the VOD exists."""
     r = db.one(
@@ -211,4 +216,9 @@ def needs_vod(c: psycopg.Connection, clip_row: int) -> dict | None:
         "duration_s": (r["duration"] or 30) + 75 + 2 * pad,
         "creator_id": r["creator_id"],
         "vod_start": r["vod_start"].isoformat(),
+        # the viewer clip itself inside that range: the moment is exactly this span (title and footage must match)
+        "clip_start_s": float(r["vod_offset"]),
+        "clip_duration_s": float(r["duration"] or 30),
+        "clip_title": r["title"],
+        "clip_id": r["clip_id"],
     }
