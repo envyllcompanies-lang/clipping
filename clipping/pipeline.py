@@ -295,7 +295,7 @@ def icloud_evict(c: psycopg.Connection) -> None:
         if not root.exists():
             continue
         for f in root.rglob("*"):
-            if time.time() - started > 600:
+            if time.time() - started > 120:
                 break
             try:
                 if f.is_file() and not f.name.startswith(".") and f.stat().st_size > 1_000_000:
@@ -308,8 +308,10 @@ def icloud_evict(c: psycopg.Connection) -> None:
 
 @periodic("server", "disk_report", 60)
 def disk_report(c: psycopg.Connection) -> None:
-    """Sizes only (no contents) of the biggest folders in the home folder, written to var/logs/disk_report.txt, so
-    space can be freed: macOS lumps most of it under 'System Data'. Runs once per day."""
+    """Sizes only (no contents) of the biggest folders and apps, written to var/logs/disk_report.txt by a detached
+    background shell so the scheduler never waits on it (a blocking du over the home folder took 15+ minutes).
+    macOS lumps most of this under 'System Data'. Once a day."""
+    import shlex
     import subprocess
     import time
     from pathlib import Path
@@ -317,40 +319,47 @@ def disk_report(c: psycopg.Connection) -> None:
     from clipping.core import settings
 
     out = settings.ROOT / "var" / "logs" / "disk_report.txt"
-    if out.exists() and time.time() - out.stat().st_mtime < 86400:
+    if (
+        out.exists()
+        and time.time() - out.stat().st_mtime < 86400
+        and not out.read_text().startswith("failed")
+    ):
         return
     home = Path.home()
-    targets = [str(p) for p in home.iterdir()] + [str(p) for p in (home / "Library").iterdir()]
-    targets += (
-        [str(p) for p in (home / "Library" / "Application Support").iterdir()]
-        if (home / "Library" / "Application Support").exists()
-        else []
+    targets = [
+        home / "Parallels",
+        home / "Library" / "Containers",
+        home / "Library" / "Application Support",
+        home / "Library" / "Caches",
+        home / "Library" / "Developer",
+        home / ".Trash",
+        home / "Downloads",
+        home / "Documents",
+        home / "Desktop",
+        home / "Movies",
+        home / "Pictures",
+        home / ".cache",
+        home / ".npm",
+        home / "OneDrive - University of Southern California",
+        home / "Library" / "Group Containers",
+        Path("/opt/homebrew"),
+        *sorted(Path("/Applications").glob("*.app")),
+    ]
+    parts = " ".join(shlex.quote(str(t)) for t in targets if t.exists())
+    tmp = out.with_suffix(".part")
+    script = (
+        f'for t in {parts}; do du -sk "$t" 2>/dev/null; done | sort -rn | head -50 '
+        f"| awk -F'\\t' '{{printf \"%7.1f GB  %s\\n\", $1/1048576, $2}}' > {shlex.quote(str(tmp))}; "
+        f"echo; echo 'local snapshots:' >> {shlex.quote(str(tmp))}; tmutil listlocalsnapshots / >> {shlex.quote(str(tmp))} 2>&1; "
+        f"mv {shlex.quote(str(tmp))} {shlex.quote(str(out))}"
     )
-    targets += (
-        [str(p) for p in (home / "Library" / "Containers").iterdir()]
-        if (home / "Library" / "Containers").exists()
-        else []
+    out.write_text("running\n")
+    subprocess.Popen(
+        ["/bin/sh", "-c", script],
+        start_new_session=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
     )
-    targets += ["/opt/homebrew", "/private/var/folders", "/Library/Caches"]
-    targets += [str(p) for p in Path("/Applications").iterdir()]
-    try:
-        r = subprocess.run(["du", "-sk", *targets], capture_output=True, text=True, timeout=900)
-        rows = []
-        for line in r.stdout.splitlines():
-            kb, _, path = line.partition("\t")
-            if kb.isdigit() and int(kb) > 500_000:  # > ~0.5 GB
-                rows.append((int(kb), path))
-        rows.sort(reverse=True)
-        snaps = subprocess.run(
-            ["tmutil", "listlocalsnapshots", "/"], capture_output=True, text=True, timeout=60
-        ).stdout
-        out.write_text(
-            "\n".join(f"{kb / 1048576:7.1f} GB  {path}" for kb, path in rows[:60])
-            + "\n\nlocal Time Machine snapshots:\n"
-            + snaps
-        )
-    except Exception as e:  # noqa: BLE001
-        out.write_text(f"failed: {e!r}")
 
 
 @periodic("server", "clean_work", 600)
