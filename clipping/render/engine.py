@@ -40,16 +40,18 @@ class RenderResult:
     cached: bool = False
 
 
-
 @lru_cache(maxsize=16)
 def ffmpeg_has_filter(name: str) -> bool:
     import subprocess
 
     try:
-        out = subprocess.run(["ffmpeg", "-hide_banner", "-filters"], capture_output=True, text=True, timeout=30).stdout
+        out = subprocess.run(
+            ["ffmpeg", "-hide_banner", "-filters"], capture_output=True, text=True, timeout=30
+        ).stdout
     except Exception:  # noqa: BLE001
         return False
     return any(line.split()[1:2] == [name] for line in out.splitlines() if line.strip())
+
 
 def input_hash(*parts) -> str:
     h = hashlib.sha256()
@@ -91,6 +93,29 @@ def zoom_factor(zooms: list[dict], t: float) -> tuple[float, tuple[float, float]
     return 1.0, None
 
 
+def fit_box(
+    x: float, y: float, w: float, h: float, W: int, H: int, aspect: float
+) -> tuple[int, int, int, int]:
+    """Crop window in frame pixels with exactly the panel's aspect (w/h), slid back inside the frame instead of
+    clipped: clipping a box at the frame edge and resizing it to the panel stretches the picture."""
+    w, h = max(w, 2.0), max(h, 2.0)
+    if abs(w / h - aspect) > 1e-3:  # keep the box's area center, fix its shape to the panel
+        cx, cy = x + w / 2, y + h / 2
+        a = (w * h) ** 0.5
+        w, h = a * aspect**0.5, a / aspect**0.5
+        x, y = cx - w / 2, cy - h / 2
+    k = min(1.0, W / w, H / h)  # larger than the frame: shrink both sides together
+    if k < 1.0:
+        cx, cy = x + w / 2, y + h / 2
+        w, h = w * k, h * k
+        x, y = cx - w / 2, cy - h / 2
+    x = min(max(x, 0.0), W - w)
+    y = min(max(y, 0.0), H - h)
+    x0, y0 = int(round(x)), int(round(y))
+    x1, y1 = min(W, x0 + max(2, int(round(w)))), min(H, y0 + max(2, int(round(h))))
+    return x0, y0, x1, y1
+
+
 def compose(frame: np.ndarray, t: float, cp: dict, src_scale: tuple[float, float]) -> np.ndarray:
     """One output frame. Crop-plan boxes are in stream pixels; src_scale maps them to this frame's pixels."""
     Wc, Hc = cp["canvas"]
@@ -105,12 +130,9 @@ def compose(frame: np.ndarray, t: float, cp: dict, src_scale: tuple[float, float
             cy = np.clip(cy, y + h / (2 * z), y + h - h / (2 * z))
             w, h = w / z, h / z
             x, y = cx - w / 2, cy - h / 2
-        x0, y0 = int(round(x / sx)), int(round(y / sy))
-        x1, y1 = int(round((x + w) / sx)), int(round((y + h) / sy))
-        x0, y0 = max(0, x0), max(0, y0)
-        x1, y1 = min(frame.shape[1], max(x1, x0 + 2)), min(frame.shape[0], max(y1, y0 + 2))
-        crop = frame[y0:y1, x0:x1]
         dx, dy, dw, dh = p["dst"]
+        x0, y0, x1, y1 = fit_box(x / sx, y / sy, w / sx, h / sy, frame.shape[1], frame.shape[0], dw / dh)
+        crop = frame[y0:y1, x0:x1]
         tile = cv2.resize(
             crop, (dw, dh), interpolation=cv2.INTER_CUBIC if dw > crop.shape[1] else cv2.INTER_AREA
         )

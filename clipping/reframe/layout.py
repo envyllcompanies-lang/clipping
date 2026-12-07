@@ -385,9 +385,13 @@ def plan(
         gcw = int(gch * Wc / game_h)
         if gcw > gw:
             gcw, gch = gw, int(gw * game_h / Wc)
-        if game_h / gch > 1.5:  # never upscale beyond 1.5x: widen the crop instead
+        if (
+            game_h / gch > 1.5
+        ):  # never upscale beyond 1.5x: widen the crop instead (same aspect, never stretched)
             gch = min(gh, int(game_h / 1.5))
-            gcw = min(gw, int(gch * Wc / game_h))
+            gcw = int(gch * Wc / game_h)
+            if gcw > gw:
+                gcw, gch = gw, int(gw * game_h / Wc)
         path = smooth_path(tg, fps, cuts_idx, max_speed=0.25 * lay.width)
         kfs = [
             {
@@ -409,6 +413,8 @@ def plan(
     else:
         gch = gh
         gcw = int(gch * Wc / Hc)
+        if gcw > gw:  # keep the 9:16 shape when the game region is narrow
+            gcw, gch = gw, int(gw * Hc / Wc)
         path = smooth_path(tg, fps, cuts_idx, max_speed=0.25 * lay.width)
         kfs = [
             {"t": round(i / fps + time_offset, 3), "box": list(crop_box(p, gcw, gch, lay.game))}

@@ -75,9 +75,40 @@ def _norm(word: str) -> str:
 
 
 LOADED = {
-    "never", "evil", "argue", "crashed", "crash", "restarts", "restart", "insane", "illegal", "banned", "cried",
-    "cries", "broke", "destroyed", "rage", "raged", "screamed", "panics", "panicked", "caught", "chased", "stole",
-    "steals", "jumps", "dives", "skips", "lost", "fails", "failed", "ending", "secret", "first", "worst", "best",
+    "never",
+    "evil",
+    "argue",
+    "crashed",
+    "crash",
+    "restarts",
+    "restart",
+    "insane",
+    "illegal",
+    "banned",
+    "cried",
+    "cries",
+    "broke",
+    "destroyed",
+    "rage",
+    "raged",
+    "screamed",
+    "panics",
+    "panicked",
+    "caught",
+    "chased",
+    "stole",
+    "steals",
+    "jumps",
+    "dives",
+    "skips",
+    "lost",
+    "fails",
+    "failed",
+    "ending",
+    "secret",
+    "first",
+    "worst",
+    "best",
 }
 
 
@@ -177,9 +208,7 @@ def render(
             dr.rounded_rectangle([x, y0, x + bw, y1], radius=r, fill=fill)
     text_fill = cfg.get("box_text", "#000000") if style == "box" else cfg.get("outline_fill", "#FFFFFF")
     accents = {_norm(a) for a in (accent_words or set()) if a}
-    accent_fill = (
-        cfg.get("box_accent", "#E5202E") if style == "box" else cfg.get("outline_accent", "#FFE11A")
-    )
+    accent_fill = cfg.get("box_accent", "#E5202E") if style == "box" else cfg.get("outline_accent", "#FFE11A")
     shadow = None
     if style == "outline":
         shadow = Image.new("RGBA", im.size, (0, 0, 0, 0))

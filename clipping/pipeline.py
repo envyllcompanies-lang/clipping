@@ -44,7 +44,9 @@ def vod_fetch_check(c: psycopg.Connection, p: dict) -> dict:
     req = clips.needs_vod(c, p["clip_row"])
     if req:
         # below live work: a backlog of VOD pulls must never delay recording or live clips
-        jobs.enqueue(c, "vod_fetch", req, dedupe_key=f"vod:{req['video_id']}:{int(req['start_s'])}", priority=-1)
+        jobs.enqueue(
+            c, "vod_fetch", req, dedupe_key=f"vod:{req['video_id']}:{int(req['start_s'])}", priority=-1
+        )
     return {"requested": bool(req)}
 
 
@@ -64,11 +66,14 @@ def vod_fetch(c: psycopg.Connection, p: dict) -> dict:
     if db.get_flag(c, "pause_extract_server"):
         raise jobs.Deferred("disk guard: extraction paused", 900)
     # Fetching is ~10x faster than the MacBook can clean/transcribe/build; keep only a short buffer of VOD windows
+    # Count windows that still have M1 work queued or running. A window whose clip was rejected (gate, plan, no
+    # usable moment) or whose job died has no work left and must not hold a slot: counting those by window status
+    # stalled fetching for up to 3 hours at a time.
     waiting = db.scalar(
         c,
-        """SELECT count(*) FROM "window" w JOIN moment m ON m.id=w.moment_id JOIN stream s ON s.id=m.stream_id
-            WHERE s.status='vod' AND w.path IS NOT NULL AND w.created_at > now() - interval '3 hours'
-              AND w.status NOT IN ('rendered','unrecoverable','expired')""",
+        """SELECT count(DISTINCT (payload->>'window_id')) FROM job
+            WHERE type IN ('audio_clean','transcribe','events','build') AND status IN ('queued','running')
+              AND updated_at > now() - interval '3 hours'""",
     )
     if waiting >= 3:  # a few short pieces on disk at a time; each is deleted once rendered
         raise jobs.Deferred(f"{waiting} VOD windows waiting to be processed", 300)
@@ -101,7 +106,11 @@ def vod_fetch(c: psycopg.Connection, p: dict) -> dict:
             c_start,
         )
         if row and abs(row["vod_offset"] - c_start) < 30:
-            clip_id, c_start, c_dur = row["clip_id"], float(row["vod_offset"]), float(row["duration"] or c_dur)
+            clip_id, c_start, c_dur = (
+                row["clip_id"],
+                float(row["vod_offset"]),
+                float(row["duration"] or c_dur),
+            )
             p = p | {"clip_title": row["title"]}
     mid = db.scalar(
         c,
@@ -118,11 +127,15 @@ def vod_fetch(c: psycopg.Connection, p: dict) -> dict:
     if clip_id:  # fetch the clip itself: footage is exactly what was clipped, window == moment
         start_s, dur = c_start, c_dur
     a, b = vod_start + dt.timedelta(seconds=start_s), vod_start + dt.timedelta(seconds=start_s + dur)
-    wid = db.scalar(c, """INSERT INTO "window"(moment_id,start_utc,end_utc) VALUES (%s,%s,%s) RETURNING id""", mid, a, b)
+    wid = db.scalar(
+        c, """INSERT INTO "window"(moment_id,start_utc,end_utc) VALUES (%s,%s,%s) RETURNING id""", mid, a, b
+    )
     out = files.managed("windows") / f"w{wid}.ts"
     tmp = out.with_suffix(".part.ts")
     r = subprocess.run(
-        clips.clip_command(clip_id, str(tmp)) if clip_id else clips.vod_range_command(p["video_id"], start_s, dur, str(tmp)),
+        clips.clip_command(clip_id, str(tmp))
+        if clip_id
+        else clips.vod_range_command(p["video_id"], start_s, dur, str(tmp)),
         shell=True,
         capture_output=True,
         text=True,

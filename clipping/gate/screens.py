@@ -27,7 +27,9 @@ EXPLICIT_WORDS = re.compile(
 )
 
 
-NUDENET = Path(__file__).resolve().parents[2] / "assets" / "models" / "nudenet_320n.onnx"  # AGPL weights, local only
+NUDENET = (
+    Path(__file__).resolve().parents[2] / "assets" / "models" / "nudenet_320n.onnx"
+)  # AGPL weights, local only
 EXPOSED = {2: "buttocks", 3: "female breast", 4: "female genitalia", 6: "anus", 14: "male genitalia"}
 
 
@@ -40,7 +42,6 @@ def _nudenet():
 def exposed_score(sess, img) -> tuple[float, str | None]:
     """Highest exposed-body-part confidence in one BGR frame (NudeNet YOLOv8 head: 4 box + 18 class rows)."""
     import cv2
-    import numpy as np
 
     h, w = img.shape[:2]
     m = max(h, w)
@@ -81,8 +82,23 @@ def explicit_report(video: str, duration_s: float, text: str = "", n: int = 8) -
             for i in range(n):
                 t = duration_s * (i + 0.5) / n
                 png = Path(d) / f"n{i}.png"
-                subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{t:.2f}", "-i", video, "-frames:v", "1", str(png)],
-                               check=False, timeout=60)
+                subprocess.run(
+                    [
+                        "ffmpeg",
+                        "-v",
+                        "error",
+                        "-y",
+                        "-ss",
+                        f"{t:.2f}",
+                        "-i",
+                        video,
+                        "-frames:v",
+                        "1",
+                        str(png),
+                    ],
+                    check=False,
+                    timeout=60,
+                )
                 img = cv2.imread(str(png))
                 if img is not None:
                     sc, lab = exposed_score(sess, img)
@@ -97,7 +113,9 @@ def explicit_passes(report: dict, thresh: float = 0.45, frames_over: int = 1) ->
     if len(hits) >= frames_over:
         s, lab = max(hits)
         return False, f"nudity detected ({lab}, {s:.0%}) in {len(hits)} sampled frame(s)"
-    return True, "no explicit content" + ("" if report.get("model") else " (word check only; nudity model missing)")
+    return True, "no explicit content" + (
+        "" if report.get("model") else " (word check only; nudity model missing)"
+    )
 
 
 def _frame_text(video: str, t: float, tmp: Path) -> str:
@@ -135,7 +153,10 @@ def passes(report: dict, max_share: float = 0.34) -> tuple[bool, str]:
     if report["opening_menu"]:
         return False, f"opens on a menu/pause screen ({report['hits'][0]})"
     if report["menu_share"] > max_share:
-        return False, f"menus in {report['menu_share']:.0%} of sampled frames ({', '.join(h for h in report['hits'] if h)})"
+        return (
+            False,
+            f"menus in {report['menu_share']:.0%} of sampled frames ({', '.join(h for h in report['hits'] if h)})",
+        )
     return True, "no menu/pause screens"
 
 
@@ -172,3 +193,17 @@ def framing_checklist(cp: dict, hook_text: str) -> list[str]:
             fails.append(f"streamer off-center in the top panel (face at {cx:.0%} across)")
     fails += [f"headline: {x}" for x in headline_issues(hook_text)]
     return fails
+
+
+def output_shape_issues(meta: dict, canvas: tuple[int, int]) -> list[str]:
+    """ffprobe result of the finished MP4: right size, square pixels (no anamorphic stretch on playback)."""
+    v = next((s for s in meta.get("streams", []) if s.get("codec_type") == "video"), None)
+    if not v:
+        return ["no video stream"]
+    out = []
+    if (v.get("width"), v.get("height")) != tuple(canvas):
+        out.append(f"output {v.get('width')}x{v.get('height')}, expected {canvas[0]}x{canvas[1]}")
+    sar = v.get("sample_aspect_ratio", "1:1")
+    if sar not in ("1:1", "0:1", "N/A"):
+        out.append(f"non-square pixels (SAR {sar})")
+    return out

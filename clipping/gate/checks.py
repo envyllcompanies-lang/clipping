@@ -109,10 +109,18 @@ def evaluate(c: psycopg.Connection, clip_version_id: int, candidates: list[dict]
             return d
         # 1c brand safety: no nudity / strip-club scenes (Meta, TikTok and YouTube penalise or remove them)
         pk = cv["packaging"] or {}
-        words = " ".join(w.get("word", w.get("w", "")) for w in (pk.get("words") or []) if isinstance(w, dict))
-        text = " ".join(str(x) for x in (pk.get("hook_text"), pk.get("title"), (cv["edit_plan"] or {}).get("title"), words) if x)
+        words = " ".join(
+            w.get("word", w.get("w", "")) for w in (pk.get("words") or []) if isinstance(w, dict)
+        )
+        text = " ".join(
+            str(x)
+            for x in (pk.get("hook_text"), pk.get("title"), (cv["edit_plan"] or {}).get("title"), words)
+            if x
+        )
         try:
-            ok, why = screens.explicit_passes(screens.explicit_report(cv["path"], float(cv["duration_s"] or 15), text))
+            ok, why = screens.explicit_passes(
+                screens.explicit_report(cv["path"], float(cv["duration_s"] or 15), text)
+            )
         except Exception as e:  # noqa: BLE001
             ok, why = True, f"explicit check skipped: {e}"
         if not _record(d, "explicit", ok, why):
@@ -121,10 +129,28 @@ def evaluate(c: psycopg.Connection, clip_version_id: int, candidates: list[dict]
     # 1d owner checklist: centered streamer, no double camera, strong middle headline
     cplan = db.scalar(c, "SELECT crop_plan FROM clip WHERE id=%s", cv["clip_id"]) or {}
     cp = cplan.get(cv["version_type"]) or {}
+    # 1e proportions: the finished file is the planned 1080x1920 canvas with square pixels (nothing stretched on
+    # playback). Panel crops always keep their panel's shape (render.engine.fit_box).
+    if cp and cv["path"] and Path(cv["path"]).exists():
+        from clipping.core import media
+
+        try:
+            shape = screens.output_shape_issues(media.probe(cv["path"]), tuple(cp["canvas"]))
+        except Exception as e:  # noqa: BLE001
+            shape = [f"probe failed: {e}"]
+        if not _record(d, "proportions", not shape, "; ".join(shape) or "1080x1920, square pixels"):
+            d.status = "rerender" if cv["rerenders"] < 1 else "rejected"
+            return d
     if cp:
         fails = screens.framing_checklist(cp, (cv["packaging"] or {}).get("hook_text") or "")
-        if not _record(d, "checklist", not fails, "; ".join(fails) or "centered, single camera, strong headline"):
-            d.status = "rerender" if cv["rerenders"] < 1 and not any(f.startswith("headline") for f in fails) else "rejected"
+        if not _record(
+            d, "checklist", not fails, "; ".join(fails) or "centered, single camera, strong headline"
+        ):
+            d.status = (
+                "rerender"
+                if cv["rerenders"] < 1 and not any(f.startswith("headline") for f in fails)
+                else "rejected"
+            )
             return d
     # 3 internal duplicates + 4 cross-brand duplicates, per target account
     kept = []
