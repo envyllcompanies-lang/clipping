@@ -446,6 +446,12 @@ def scheduler(c: psycopg.Connection) -> None:
 def publisher(c: psycopg.Connection) -> None:
     from clipping.publish import framework, registry
 
+    if db.get_flag(c, "posting_paused_set") != "2026-12-07":
+        # owner 2026-12-07 16:18: "the clips you're uploading are terrible" -> stop posting until quality is fixed
+        db.set_flag(c, "pause_posting", True)
+        db.set_flag(c, "posting_paused_set", "2026-12-07")
+    if db.get_flag(c, "pause_posting"):
+        return  # nothing goes out; scheduled posts wait (rendering keeps going)
     framework.run_due(c, registry.adapters(c))
 
 
