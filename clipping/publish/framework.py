@@ -114,7 +114,7 @@ def next_slot(c: psycopg.Connection, account: dict, ch_cfg: dict, now: dt.dateti
         r["scheduled_at"]
         for r in db.all_(
             c,
-            """SELECT scheduled_at FROM post WHERE account_id=%s AND status NOT IN ('cancelled','failed_permanent')
+            """SELECT scheduled_at FROM post WHERE account_id=%s AND status NOT IN ('cancelled','failed_permanent','parked')
                                                       AND scheduled_at > %s - interval '1 day'""",
             account["id"],
             now,
@@ -136,6 +136,44 @@ def next_slot(c: psycopg.Connection, account: dict, ch_cfg: dict, now: dt.dateti
             if all(abs((t - x).total_seconds()) >= spacing * 60 for x in taken):
                 return t
     return None
+
+
+def reslot(c: psycopg.Connection, now: dt.datetime | None = None) -> int:
+    """Re-pack each account's future scheduled posts onto the current slot grid (after the slots or spacing change),
+    keeping their order. Returns how many posts moved."""
+    now = now or dt.datetime.now(UTC)
+    moved = 0
+    for acc in db.all_(
+        c,
+        """SELECT DISTINCT a.*, ch.config ch_cfg, ch.time_zone FROM post p JOIN account a ON a.id=p.account_id
+             JOIN channel ch ON ch.id=a.channel_id WHERE p.status='scheduled' AND p.scheduled_at > %s""",
+        now,
+    ):
+        ch_cfg = dict(acc["ch_cfg"] or {}, time_zone=acc["time_zone"])
+        ids = [
+            r["id"]
+            for r in db.all_(
+                c,
+                "SELECT id FROM post WHERE account_id=%s AND status='scheduled' AND scheduled_at > %s ORDER BY scheduled_at",
+                acc["id"],
+                now,
+            )
+        ]
+        # park them in the far future so next_slot sees the grid free, then place them one by one
+        c.execute(
+            "UPDATE post SET scheduled_at = scheduled_at + interval '30 days' WHERE id = ANY(%s)", (ids,)
+        )
+        for pid in ids:
+            c.execute(
+                "UPDATE post SET status='parked' WHERE id=%s", (pid,)
+            )  # excluded from next_slot's taken list
+            slot = next_slot(c, acc, ch_cfg, now)
+            c.execute(
+                "UPDATE post SET status='scheduled', scheduled_at=COALESCE(%s, scheduled_at - interval '30 days') WHERE id=%s",
+                (slot, pid),
+            )
+            moved += 1
+    return moved
 
 
 def schedule(c: psycopg.Connection, now: dt.datetime | None = None) -> int:
