@@ -118,7 +118,7 @@ def explicit_passes(report: dict, thresh: float = 0.45, frames_over: int = 1) ->
     )
 
 
-def _frame_text(video: str, t: float, tmp: Path, full: bool = False) -> str:
+def _frame_text(video: str, t: float, tmp: Path, full: bool = False, center: bool = False) -> str:
     import cv2
     import pytesseract
 
@@ -131,8 +131,10 @@ def _frame_text(video: str, t: float, tmp: Path, full: bool = False) -> str:
     img = cv2.imread(str(png))
     if img is None:
         return ""
-    h = img.shape[0]
-    band = cv2.cvtColor(img if full else img[h // 2 :], cv2.COLOR_BGR2GRAY)  # default: gameplay band
+    h, w = img.shape[:2]
+    if center:  # middle of the picture: 20-80 % across, 25-75 % down
+        img = img[h // 4 : 3 * h // 4, w // 5 : 4 * w // 5]
+    band = cv2.cvtColor(img if (full or center) else img[h // 2 :], cv2.COLOR_BGR2GRAY)  # default: gameplay band
     band = cv2.resize(band, None, fx=0.75, fy=0.75)
     return pytesseract.image_to_string(band, config="--psm 11")
 
@@ -155,12 +157,13 @@ WATERMARK_WORDS = re.compile(
 
 
 def watermark_hits(video: str, duration_s: float, n: int = 4) -> list[str]:
-    """Another page's watermark or handle burned into the video (owner: never post those). OCR on n frames."""
+    """A big watermark across the middle of the picture (owner 2026-12-08: small corner @handles are fine; a mark in
+    the middle of the gameplay is not). OCR on the central region of n frames."""
     times = [duration_s * (i + 1) / (n + 1) for i in range(n)]
     hits = []
     with tempfile.TemporaryDirectory() as d:
         for t in times:
-            m = WATERMARK_WORDS.search(_frame_text(video, t, Path(d), full=True) or "")
+            m = WATERMARK_WORDS.search(_frame_text(video, t, Path(d), center=True) or "")
             if m:
                 hits.append(m.group(0))
     return hits
