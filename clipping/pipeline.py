@@ -4,6 +4,7 @@ Each handler is idempotent and enqueues the next step with a dedupe key."""
 from __future__ import annotations
 
 import logging
+import re
 
 import psycopg
 
@@ -48,6 +49,20 @@ def vod_fetch_check(c: psycopg.Connection, p: dict) -> dict:
             c, "vod_fetch", req, dedupe_key=f"vod:{req['video_id']}:{int(req['start_s'])}", priority=-1
         )
     return {"requested": bool(req)}
+
+
+def _yt_dlp() -> list[str]:
+    """Command prefix for yt-dlp (installed into this venv from PyPI on first use: it's a declared dependency)."""
+    import importlib.util
+    import subprocess
+    import sys
+
+    if importlib.util.find_spec("yt_dlp") is None:
+        subprocess.run([sys.executable, "-m", "pip", "install", "-q", "yt-dlp"], check=False, timeout=300)
+    return [sys.executable, "-m", "yt_dlp"]
+
+
+GTA6_TITLE = re.compile(r"\bgta\s*(6|vi)\b|grand theft auto (6|vi)", re.I)
 
 
 def _is_gta6_clip(clip_id: str) -> bool:
@@ -139,7 +154,10 @@ def vod_fetch(c: psycopg.Connection, p: dict) -> dict:
             p = p | {"clip_title": row["title"]}
     if not clip_id:  # no viewer clip here, so nothing proves the streamer was playing GTA 6 at this point
         return {"skipped": "no viewer clip to confirm the game"}
-    if not _is_gta6_clip(clip_id):
+    if p.get("url"):
+        if not GTA6_TITLE.search(p.get("clip_title") or ""):
+            return {"skipped": "not a GTA 6 video"}
+    elif not _is_gta6_clip(clip_id):
         return {"skipped": "clip is from another game"}
     mid = db.scalar(
         c,
@@ -170,7 +188,28 @@ def vod_fetch(c: psycopg.Connection, p: dict) -> dict:
     def fetch(cmd: str, secs: float):
         return subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=max(300, secs * 4))
 
-    if direct:  # the clip itself, whole
+    if direct and p.get("url"):  # a YouTube Short from the creator's own channel, whole
+        start_s, dur = 0.0, c_dur
+        r = subprocess.run(
+            [
+                *_yt_dlp(),
+                "-q",
+                "--no-playlist",
+                "-f",
+                "bv*[height<=1920]+ba/b",
+                "--merge-output-format",
+                "mp4",
+                "-o",
+                str(tmp.with_suffix(".mp4")),
+                p["url"],
+            ],
+            capture_output=True,
+            text=True,
+            timeout=600,
+        )
+        if tmp.with_suffix(".mp4").exists():
+            os.replace(tmp.with_suffix(".mp4"), tmp)
+    elif direct:  # the clip itself, whole
         start_s, dur = c_start, c_dur
         c.execute(
             """UPDATE "window" SET start_utc=%s, end_utc=%s WHERE id=%s""",
@@ -230,6 +269,70 @@ def direct_clips(c: psycopg.Connection) -> None:
                 "clip_title": r["title"],
             },
             dedupe_key=f"direct:{r['clip_id']}",
+            priority=5,
+        )
+
+
+@periodic("server", "youtube_clips", 3600)
+def youtube_clips(c: psycopg.Connection) -> None:
+    """Owner 2026-12-08: also take GTA 6 Shorts from the tracked creators' own YouTube channels (their footage, no
+    other page's watermark). Listed with yt-dlp (no API quota), top by views, 15-60 s, posted whole."""
+    import datetime as dt
+    import json
+    import subprocess
+
+    if db.get_flag(c, "pause_extract_server"):
+        return
+    creators = db.all_(
+        c,
+        """SELECT id, platform_id, handle FROM creator WHERE platform='youtube' AND NOT blocklisted AND NOT paused
+            ORDER BY pinned DESC, id LIMIT 30""",
+    )
+    picks = []
+    for cr in creators:
+        try:
+            r = subprocess.run(
+                [
+                    *_yt_dlp(),
+                    "-J",
+                    "--flat-playlist",
+                    "--playlist-end",
+                    "15",
+                    f"https://www.youtube.com/channel/{cr['platform_id']}/shorts",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=90,
+            )
+            entries = (json.loads(r.stdout or "{}").get("entries") or []) if r.returncode == 0 else []
+        except (subprocess.SubprocessError, ValueError):
+            continue
+        for e in entries:
+            title, dur = e.get("title") or "", e.get("duration")
+            if GTA6_TITLE.search(title) and (dur is None or 15 <= dur <= 60):
+                picks.append((e.get("view_count") or 0, cr, e))
+    picks.sort(key=lambda x: -x[0])
+    for _views, cr, e in picks[:4]:
+        vid = e["id"]
+        if db.scalar(c, "SELECT 1 FROM moment WHERE signals->>'clip_id'=%s", f"yt:{vid}"):
+            continue
+        jobs.enqueue(
+            c,
+            "vod_fetch",
+            {
+                "direct": True,
+                "url": f"https://www.youtube.com/shorts/{vid}",
+                "clip_id": f"yt:{vid}",
+                "video_id": None,
+                "creator_id": cr["id"],
+                "vod_start": dt.datetime.now(dt.UTC).isoformat(),
+                "start_s": 0.0,
+                "duration_s": float(e.get("duration") or 45),
+                "clip_start_s": 0.0,
+                "clip_duration_s": float(e.get("duration") or 45),
+                "clip_title": e.get("title"),
+            },
+            dedupe_key=f"direct:yt:{vid}",
             priority=5,
         )
 

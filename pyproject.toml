@@ -18,6 +18,7 @@ dependencies = [
   "opencv-python-headless>=4.9",
   "websockets>=12",
   "streamlink>=6",
+  "yt-dlp>=2025.1",
   "lingua-language-detector>=2",
   "imagehash>=4",
   "soundfile>=0.12",
