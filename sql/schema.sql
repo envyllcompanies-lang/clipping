@@ -342,3 +342,18 @@ CREATE TABLE IF NOT EXISTS handoff_post (
   clip_version_id int NOT NULL REFERENCES clip_version(id), platform text NOT NULL, url text,
   posted_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (clip_version_id, platform)
 );
+
+-- Community posts (owner 2026-12-08), also created on first use by clipping/community/service.py
+CREATE TABLE IF NOT EXISTS community_post (
+  id serial PRIMARY KEY, source_key text UNIQUE NOT NULL, channel text NOT NULL, source_text text,
+  likes int, caption text, media jsonb NOT NULL DEFAULT '[]', dropped jsonb NOT NULL DEFAULT '[]',
+  kind text NOT NULL DEFAULT 'images', status text NOT NULL DEFAULT 'ready', reason text,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS community_publish (
+  id serial PRIMARY KEY, community_post_id int NOT NULL REFERENCES community_post(id), account_id int NOT NULL,
+  platform text NOT NULL, status text NOT NULL DEFAULT 'starting', container text, platform_post_id text,
+  public_urls jsonb NOT NULL DEFAULT '[]', error text, attempts int NOT NULL DEFAULT 0,
+  created_at timestamptz NOT NULL DEFAULT now(), posted_at timestamptz,
+  UNIQUE(community_post_id, platform)
+);

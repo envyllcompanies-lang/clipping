@@ -29,6 +29,7 @@ NAV = [
     ("/setup", "Signups"),
     ("/languages", "Languages"),
     ("/analytics", "Analytics"),
+    ("/community", "Community"),
     ("/fallback", "Fallback tasks"),
     ("/storage", "Storage"),
 ]
@@ -426,7 +427,10 @@ def posts(c=Depends(conn), user=Depends(owner)):
         )
     ]
     return table(
-        user, "Posts", ["ID", "Channel", "Platform", "Status", "Scheduled", "Tries", "Last error", "Clip"], rows
+        user,
+        "Posts",
+        ["ID", "Channel", "Platform", "Status", "Scheduled", "Tries", "Last error", "Clip"],
+        rows,
     )
 
 
@@ -728,7 +732,53 @@ def moments_page(c=Depends(conn), user=Depends(owner)):
     return table(
         user,
         "Moments",
-        ["Moment", "Created", "Creator", "Status", "Reason", "Window", "Window status", "Title", "Build result", "Build job", "Path"],
+        [
+            "Moment",
+            "Created",
+            "Creator",
+            "Status",
+            "Reason",
+            "Window",
+            "Window status",
+            "Title",
+            "Build result",
+            "Build job",
+            "Path",
+        ],
+        rows,
+    )
+
+
+@app.get("/community", response_class=HTMLResponse)
+def community_page(c=Depends(conn), user=Depends(owner)):
+    """Community posts found on GTA 6 YouTube pages: our caption, slides kept/dropped, and where each one went."""
+    from clipping.community.service import ensure_tables
+
+    ensure_tables(c)
+    rows = [
+        [
+            r["id"],
+            str(r["created_at"])[5:16],
+            html.escape(r["channel"]),
+            r["likes"],
+            html.escape((r["source_text"] or "")[:70]),
+            html.escape((r["caption"] or "").replace("\n\n", " / ")),
+            f"{len(r['media'])} kept, {len(r['dropped'])} dropped"
+            + (": " + html.escape("; ".join(d["why"] for d in r["dropped"])[:120]) if r["dropped"] else ""),
+            r["status"] + (f" ({html.escape(r['reason'])})" if r["reason"] else ""),
+            html.escape(r["pubs"] or ""),
+        ]
+        for r in db.all_(
+            c,
+            """SELECT cp.*, (SELECT string_agg(x.platform || ' ' || x.status || COALESCE(' ' || left(x.error, 80), ''), '; ')
+                              FROM community_publish x WHERE x.community_post_id = cp.id) pubs
+                 FROM community_post cp ORDER BY cp.id DESC LIMIT 60""",
+        )
+    ]
+    return table(
+        user,
+        "Community posts",
+        ["ID", "Found", "Page", "Likes", "Their text", "Our caption", "Slides", "Status", "Posted"],
         rows,
     )
 
@@ -831,7 +881,9 @@ def preview(cv_id: int, c=Depends(conn), user=Depends(current_user)):
     p = db.scalar(c, "SELECT path FROM clip_version WHERE id=%s", cv_id)
     if not p or not Path(p).exists():
         raise HTTPException(404)
-    return FileResponse(p, media_type="video/mp4")
+    import mimetypes
+
+    return FileResponse(p, media_type=mimetypes.guess_type(p.name)[0] or "video/mp4")
 
 
 # ---------------- public site (doc 29) ----------------
@@ -917,7 +969,9 @@ def public_file(name: str):
     p = (files.managed("public") / name).resolve()
     if p.parent != files.managed("public").resolve() or not p.exists():
         raise HTTPException(404)
-    return FileResponse(p, media_type="video/mp4")
+    import mimetypes
+
+    return FileResponse(p, media_type=mimetypes.guess_type(p.name)[0] or "video/mp4")
 
 
 @app.get("/healthz")

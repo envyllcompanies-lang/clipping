@@ -411,9 +411,9 @@ def youtube_clips(c: psycopg.Connection) -> None:
 
 def _active_langs() -> list[str]:
     """Stream languages that have an active channel; clips in any other language would be downloaded and dropped."""
-    return sorted(
-        {ch["stream_language"] for ch in config.channels().values() if ch.get("active", True)}
-    ) or ["en"]
+    return sorted({ch["stream_language"] for ch in config.channels().values() if ch.get("active", True)}) or [
+        "en"
+    ]
 
 
 def _creator_for(c: psycopg.Connection, platform: str, platform_id: str, handle: str) -> int:
@@ -794,7 +794,9 @@ def publisher(c: psycopg.Connection) -> None:
         )
         db.set_flag(c, "pause_posting", False)
         db.set_flag(c, "posting_paused_set", "2026-12-08-resume2")
-    if db.get_flag(c, "cancel_old_inflight") is None:  # old clip 23 started uploading in the seconds before the cancel
+    if (
+        db.get_flag(c, "cancel_old_inflight") is None
+    ):  # old clip 23 started uploading in the seconds before the cancel
         c.execute(
             """UPDATE post p SET status='cancelled', error='old-style clip, stopped mid-upload (owner 2026-12-08)'
                  FROM clip_version cv JOIN clip cl ON cl.id = cv.clip_id
@@ -805,6 +807,39 @@ def publisher(c: psycopg.Connection) -> None:
     if db.get_flag(c, "pause_posting"):
         return  # nothing goes out; scheduled posts wait (rendering keeps going)
     framework.run_due(c, registry.adapters(c))
+
+
+@periodic("server", "community_scan", 3600)
+def community_scan(c: psycopg.Connection) -> None:
+    """Owner 2026-12-08: guide/gameplay community posts from GTA 6 YouTube pages, every game slide kept."""
+    import time
+
+    from clipping.community import service
+
+    if db.get_flag(c, "pause_extract_server"):
+        return
+    last = float(db.get_flag(c, "community_discover_at") or 0)
+    if time.time() - last > 86400:
+        import httpx
+
+        from clipping.community import source
+
+        db.set_flag(c, "community_discover_at", time.time())
+        try:
+            service.discover(c, httpx.Client(timeout=30, headers=source.HEADERS, cookies=source.COOKIES))
+        except Exception as e:  # noqa: BLE001 - discovery is best effort
+            log.warning("community discover failed: %s", e)
+    service.scan(c, _yt_dlp())
+    service.cleanup(c)
+
+
+@periodic("server", "community_publisher", 60)
+def community_publisher(c: psycopg.Connection) -> None:
+    from clipping.community import publish
+
+    if db.get_flag(c, "pause_posting") or db.get_flag(c, "global_pause"):
+        return
+    publish.run(c)
 
 
 @handler("server", "post_delete")
