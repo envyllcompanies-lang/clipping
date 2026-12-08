@@ -129,7 +129,9 @@ def run_one(
     except PermanentError as e:
         fail(c, job, str(e), permanent=True)
     except Exception as e:  # noqa: BLE001 - worker must survive any handler error
-        log.warning("job %s %s failed after %.0f s: %s", job["id"], job["type"], time.time() - t0, str(e)[:300])
+        log.warning(
+            "job %s %s failed after %.0f s: %s", job["id"], job["type"], time.time() - t0, str(e)[:300]
+        )
         fail(c, job, f"{e}\n{traceback.format_exc(limit=5)}")
     return True
 

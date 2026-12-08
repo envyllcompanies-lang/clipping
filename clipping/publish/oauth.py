@@ -178,7 +178,11 @@ def long_lived(platform: str, token: dict, transport=None) -> dict:
         elif platform == "threads":
             r = h.get(
                 "https://graph.threads.net/access_token",
-                params={"grant_type": "th_exchange_token", "client_secret": sec, "access_token": token["access_token"]},
+                params={
+                    "grant_type": "th_exchange_token",
+                    "client_secret": sec,
+                    "access_token": token["access_token"],
+                },
             )
         else:
             return token
@@ -244,7 +248,9 @@ def identity(platform: str, token: dict, transport=None) -> dict:
 def handle_callback(c, platform: str, query: dict, base: str, transport=None) -> dict:
     st = read_state(query.get("state", ""))
     if st and platform == "facebook" and st["p"] == "instagram":
-        platform = "instagram"  # Instagram connects through the Facebook login, so it returns to /facebook/callback
+        platform = (
+            "instagram"  # Instagram connects through the Facebook login, so it returns to /facebook/callback
+        )
     if not st or st["p"] != platform:
         return {
             "ok": False,

@@ -268,7 +268,9 @@ def run_post(c: psycopg.Connection, post_id: int, adapters: dict, now: dt.dateti
             if post["scheduled_at"] > now and post["status"] == "scheduled":
                 return post["status"]
             if not has_capacity(c, acc):
-                log.warning("post %s (%s) held: account %s at its 24 h limit", post_id, post["platform"], acc["id"])
+                log.warning(
+                    "post %s (%s) held: account %s at its 24 h limit", post_id, post["platform"], acc["id"]
+                )
                 return post["status"]
             clip = clip_for(c, post)
             clip["manual_post_info"] = (post["fields"] or {}).get("manual_post_info")

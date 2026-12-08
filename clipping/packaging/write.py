@@ -257,7 +257,9 @@ def _hashtags(
             )
         else:
             pool = core[:2] + [creator_tag, event_tag] + rng.sample(dyn, min(3, len(dyn)))
-        tags = list(dict.fromkeys(pool))[:k]
+        tags = [t for t in dict.fromkeys(pool) if len(t) > 1][
+            :k
+        ]  # no bare "#" when the creator tag is left out
         block = " ".join(tags)
         if block not in recent_blocks:  # rotate: identical tag blocks don't repeat post after post
             return tags
@@ -443,6 +445,7 @@ def package(
     seed: int | None = None,
     c=None,
     viewer_title: str | None = None,
+    credit_on_video: bool = False,
 ) -> dict:
     channel = channel or next(
         (ch for ch in config.channels().values() if ch["stream_language"] == language), {}
@@ -500,12 +503,23 @@ def package(
         # the viewer-written clip title says what actually happens: best headline we have without an LLM
         base = {**base, "hook_text": vt, "title": vt, "post_line": vt, "hook_pattern": "viewer_title"}
     base.setdefault("caption", base["title"])
+    if credit_on_video:  # credited with a small @ on the video itself; the caption names nobody
+        base["credit"] = ""
     lim = cfg()["limits"]
     core = channel.get("hashtags_core", ["#GTA6", "#GTAVI", "#gaming"])
     blocks = recent_tag_blocks or []
     fields = {}
     tags = {
-        p: _hashtags(language, core, creator, base["event"], tuple(lim[p]["hashtags"]), rng, blocks, p)
+        p: _hashtags(
+            language,
+            core,
+            "" if credit_on_video else creator,
+            base["event"],
+            tuple(lim[p]["hashtags"]),
+            rng,
+            blocks,
+            p,
+        )
         for p in PLATFORMS
     }
     yt_title = truncate(base["title"], lim["youtube"]["title"])

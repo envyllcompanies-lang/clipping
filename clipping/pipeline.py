@@ -82,6 +82,8 @@ def vod_fetch(c: psycopg.Connection, p: dict) -> dict:
     from clipping.ingest import clips
     from clipping.storage import files
 
+    if not p.get("direct"):  # owner 2026-12-08: auto-cut VOD ranges came out bad; only whole viewer clips now
+        return {"skipped": "only whole viewer clips are posted now"}
     if db.get_flag(c, "pause_extract_server"):
         raise jobs.Deferred("disk guard: extraction paused", 900)
     # Fetching is ~10x faster than the MacBook can clean/transcribe/build; keep only a short buffer of VOD windows
@@ -97,16 +99,18 @@ def vod_fetch(c: psycopg.Connection, p: dict) -> dict:
     if waiting >= 4:  # a few short pieces on disk at a time; each is deleted once rendered
         raise jobs.Deferred(f"{waiting} VOD windows waiting to be processed", 60)
     vod_start = dt.datetime.fromisoformat(p["vod_start"])
+    direct = bool(p.get("direct"))  # a viewer clip posted whole (owner 2026-12-08)
+    stream_key = f"vod:{p['video_id']}" if p.get("video_id") else f"clip:{p['clip_id']}"
     sid = db.scalar(
         c,
         """INSERT INTO stream(creator_id, platform_stream_id, started_at, ended_at, status, language, vod_id)
            SELECT %s, %s, %s, %s, 'vod', cr.language, %s FROM creator cr WHERE cr.id=%s
            ON CONFLICT (creator_id, platform_stream_id) DO UPDATE SET vod_id=EXCLUDED.vod_id RETURNING id""",
         p["creator_id"],
-        f"vod:{p['video_id']}",
+        stream_key,
         vod_start,
         vod_start,
-        p["video_id"],
+        p.get("video_id"),
         p["creator_id"],
     )
     if sid is None:  # the creator row is gone (removed or merged): nothing to attach this VOD to
@@ -145,7 +149,7 @@ def vod_fetch(c: psycopg.Connection, p: dict) -> dict:
         c_start,
         c_start + c_dur,
         c_start + c_dur / 2,
-        db.j({"viewer_clips": 1.0, "clip_title": p.get("clip_title")}),
+        db.j({"viewer_clips": 1.0, "clip_title": p.get("clip_title"), "clip_id": clip_id, "direct": direct}),
         1.0,
         "viewer clip (VOD): " + (p.get("clip_title") or "")[:120],
     )
@@ -166,8 +170,16 @@ def vod_fetch(c: psycopg.Connection, p: dict) -> dict:
     def fetch(cmd: str, secs: float):
         return subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=max(300, secs * 4))
 
-    r = fetch(clips.vod_range_command(p["video_id"], start_s, dur, str(tmp)), dur)
-    if (r.returncode or not tmp.exists() or tmp.stat().st_size < 50_000) and clip_id:
+    if direct:  # the clip itself, whole
+        start_s, dur = c_start, c_dur
+        c.execute(
+            """UPDATE "window" SET start_utc=%s, end_utc=%s WHERE id=%s""",
+            (vod_start + dt.timedelta(seconds=start_s), vod_start + dt.timedelta(seconds=start_s + dur), wid),
+        )
+        r = fetch(clips.clip_command(clip_id, str(tmp)), dur)
+    else:
+        r = fetch(clips.vod_range_command(p["video_id"], start_s, dur, str(tmp)), dur)
+    if not direct and (r.returncode or not tmp.exists() or tmp.stat().st_size < 50_000) and clip_id:
         tmp.unlink(missing_ok=True)
         start_s, dur = c_start, c_dur
         c.execute(
@@ -184,6 +196,42 @@ def vod_fetch(c: psycopg.Connection, p: dict) -> dict:
     files.register(c, out, "window", "window", wid)  # expiry from storage.max_age_h.window
     after_extract(c, wid)
     return {"window_id": wid, "stream_id": sid}
+
+
+@periodic("server", "direct_clips", 900)
+def direct_clips(c: psycopg.Connection) -> None:
+    """Owner 2026-12-08: post the most-watched GTA 6 viewer clips whole. Every 15 min queue the best unused ones
+    from the last 2 days (15-60 s, from tracked creators) at the front of the fetch queue."""
+    if db.get_flag(c, "pause_extract_server"):
+        return
+    rows = db.all_(
+        c,
+        """SELECT pc.* FROM platform_clip pc
+            WHERE pc.created_at > now() - interval '48 hours' AND pc.creator_id IS NOT NULL
+              AND pc.duration BETWEEN 15 AND 60 AND NOT pc.trend_only
+              AND NOT EXISTS (SELECT 1 FROM moment m WHERE m.signals->>'clip_id' = pc.clip_id)
+              AND NOT EXISTS (SELECT 1 FROM job j WHERE j.type='vod_fetch' AND j.dedupe_key = 'direct:' || pc.clip_id)
+            ORDER BY pc.view_count DESC NULLS LAST LIMIT 6""",
+    )
+    for r in rows:
+        jobs.enqueue(
+            c,
+            "vod_fetch",
+            {
+                "direct": True,
+                "clip_id": r["clip_id"],
+                "video_id": r["video_id"],
+                "creator_id": r["creator_id"],
+                "vod_start": (r["created_at"]).isoformat(),
+                "start_s": 0.0,
+                "duration_s": float(r["duration"]),
+                "clip_start_s": 0.0,
+                "clip_duration_s": float(r["duration"]),
+                "clip_title": r["title"],
+            },
+            dedupe_key=f"direct:{r['clip_id']}",
+            priority=5,
+        )
 
 
 @periodic("server", "revive_guard_paused", 600)

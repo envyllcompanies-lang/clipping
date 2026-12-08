@@ -31,6 +31,7 @@ class Inputs:
     moment: dict | None = (
         None  # doc 31 typed moment: type, type_confidence, anchor_s, start_s, end_s, hook_style
     )
+    direct: bool = False  # a viewer clip posted whole: no re-cutting (owner 2026-12-08)
     catchphrases: list[str] = field(
         default_factory=list
     )  # doc 32 signature lines (kept in the clip when present)
@@ -253,7 +254,45 @@ def emphasis(
     return sorted(round(p, 3) for p in pts if s <= p <= e)
 
 
+def direct_version(inp: Inputs, style: dict, version: str) -> dict | None:
+    """The whole viewer clip, untouched: one segment, no pause cuts, no cold open. Viewers already chose where it
+    starts and ends, so this is a complete moment by construction."""
+    if version == "long":
+        return None
+    L = style["length"]["short"]
+    d = inp.duration
+    if d < 10 or d > max(L["max"], 60):
+        return None
+    pay = d * 0.6
+    w_in = inp.words
+    return {
+        "version": version,
+        "payoff_t": round(pay, 3),
+        "payoff_kind": "viewer_clip",
+        "payoff_word": None,
+        "start_t": 0.0,
+        "end_t": round(d, 3),
+        "start_word": w_in[0]["index"] if w_in else None,
+        "end_word": w_in[-1]["index"] if w_in else None,
+        "start_kind": "clip_start",
+        "end_kind": "clip_end",
+        "segments": [{"start": 0.0, "end": round(d, 3), "role": "body"}],
+        "hook": None,
+        "length": round(d, 3),
+        "ending": "hold",
+        "emphasis_t": [],
+        "dead_air_cuts": [],
+        "standalone": True,
+        "reason_code": "viewer_clip_whole",
+        "decided_by": "viewers",
+        "words": [w["index"] for w in w_in][:1] + [w["index"] for w in w_in][-1:],
+        "transformations": ["hook_text", "captions", "credit", "reframe_9x16", "corner_credit"],
+    }
+
+
 def build_version(inp: Inputs, style: dict, version: str, c=None) -> dict | None:
+    if inp.direct:
+        return direct_version(inp, style, version)
     pay, kind, pay_word = payoff(inp)
     L = style["length"]["long" if version == "long" else "short"]
     lo_back, hi_back = (8, 50) if version != "long" else (40, 88)

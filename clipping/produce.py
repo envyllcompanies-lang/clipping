@@ -164,6 +164,9 @@ def produce(c: psycopg.Connection, window_id: int, rng_seed: int | None = None) 
         w["handle"],
         moment=ma.__dict__,
         catchphrases=phrases,
+        direct=bool(
+            db.scalar(c, "SELECT (signals->>'direct')::boolean FROM moment WHERE id=%s", w["moment_id"])
+        ),
     )
     plans = bp.build(inp, style_name, c)
     if not plans["versions"]:
@@ -202,6 +205,7 @@ def produce(c: psycopg.Connection, window_id: int, rng_seed: int | None = None) 
         recent=recent,
         c=c,
         viewer_title=db.scalar(c, "SELECT signals->>'clip_title' FROM moment WHERE id=%s", w["moment_id"]),
+        credit_on_video=inp.direct,  # owner: small @ on the video, no names in the caption
     )
     c.execute("UPDATE clip SET packaging=%s WHERE id=%s", (db.j(pk), clip_id))
     if pk.get("hook_pattern") != "viewer_title" and pk.get("source") != "llm":
@@ -260,6 +264,8 @@ def produce(c: psycopg.Connection, window_id: int, rng_seed: int | None = None) 
         wd = files.work_dir(c, f"r{clip_id}_{vname}")
         (wd / "captions.ass").write_text(doc, encoding="utf-8")
         overlays = [_headline_overlay(rep, style, arms["text_style"], language, cp, wd, names=[w["handle"]])]
+        if inp.direct:
+            overlays.append(_corner_credit(w["handle"], cp, wd))
         target = files.managed("renders") / f"clip{clip_id}_{vname}.mp4"
         key = engine.input_hash(w["path"], clean, p, cp, doc, arms)
         prev = db.one(c, "SELECT * FROM clip_version WHERE clip_id=%s AND version_type=%s", clip_id, vname)
@@ -332,6 +338,28 @@ def _text_arms(c: psycopg.Connection, channel_id: int, style: dict, kind: str) -
         f"{kind}:{channel_id}",
     )
     return r["values"] if r else profiles.text_arms(style, kind)
+
+
+def _corner_credit(handle: str, cp: dict, wd) -> dict:
+    """Small '@handle' in the bottom-left of the frame, inside the safe zone (above the platform UI)."""
+    from pathlib import Path
+
+    from PIL import Image, ImageDraw, ImageFont
+
+    W, H = cp["canvas"]
+    path = Path(wd) / "credit.png"
+    try:
+        font = ImageFont.truetype("/System/Library/Fonts/Supplemental/Arial Bold.ttf", 34)
+    except OSError:
+        font = ImageFont.load_default()
+    text = f"@{handle}"
+    w = int(font.getlength(text)) + 16
+    im = Image.new("RGBA", (w, 50), (0, 0, 0, 0))
+    ImageDraw.Draw(im).text(
+        (8, 6), text, font=font, fill=(255, 255, 255, 220), stroke_width=3, stroke_fill=(0, 0, 0, 200)
+    )
+    im.save(path)
+    return {"path": str(path), "x": 60, "y": H - 700, "t0": 0.0, "t1": 9999.0}
 
 
 def _headline_overlay(

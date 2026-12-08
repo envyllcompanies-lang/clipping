@@ -33,7 +33,9 @@ def _check(c, code: str) -> None:
     code = (code or "").strip()
     if not code.isdigit():
         raise HTTPException(404)
-    for row in db.all_(c, "SELECT totp_secret_enc FROM app_user WHERE is_owner AND totp_secret_enc IS NOT NULL"):
+    for row in db.all_(
+        c, "SELECT totp_secret_enc FROM app_user WHERE is_owner AND totp_secret_enc IS NOT NULL"
+    ):
         if auth.verify_totp(crypto.decrypt(row["totp_secret_enc"]), code):
             return
     raise HTTPException(404)
