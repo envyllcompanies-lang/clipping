@@ -841,10 +841,18 @@ def analytics_weekly(c: psycopg.Connection) -> None:
     loop.weekly(c)
 
 
-@periodic("m1", "nightly_backtests", 86400)
+@periodic("m1", "nightly_backtests", 1800)
 def nightly_backtests(c: psycopg.Connection) -> None:
     """Refresh the rolling real dataset and run every stage backtest; results show on the dashboard (doc 30)."""
+    import time
+
     from clipping.eval import harness, real
 
+    # The worker relaunches on every code change and periodics fire at start, so without this the renderer ran the
+    # whole backtest suite (minutes, no claims, no heartbeat) after each deploy. Once a day, between 1 and 5 am.
+    last = db.get_flag(c, "backtests_last_run") or 0
+    if time.time() - float(last) < 20 * 3600 or time.localtime().tm_hour not in range(1, 5):
+        return
+    db.set_flag(c, "backtests_last_run", time.time())
     real.build_recent(c)
     harness.run_all()
