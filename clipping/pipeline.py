@@ -783,10 +783,17 @@ def scheduler(c: psycopg.Connection) -> None:
 def publisher(c: psycopg.Connection) -> None:
     from clipping.publish import framework, registry
 
-    if db.get_flag(c, "posting_paused_set") != "2026-12-08-resume":
+    if db.get_flag(c, "posting_paused_set") != "2026-12-08-resume2":
         # owner 2026-12-07 paused posting over clip quality; 2026-12-08 08:54 resumed it for the whole viewer clips
+        # only whole viewer clips go out: cancel anything still scheduled from the old auto-cut clips (live posts stay)
+        c.execute(
+            """UPDATE post p SET status='cancelled', error='old-style clip, unscheduled (owner 2026-12-08)'
+                 FROM clip_version cv JOIN clip cl ON cl.id = cv.clip_id
+                WHERE p.clip_version_id = cv.id AND p.status IN ('scheduled', 'retry', 'queued')
+                  AND COALESCE(cl.edit_plan->'versions'->'short'->>'reason_code', '') <> 'viewer_clip_whole'"""
+        )
         db.set_flag(c, "pause_posting", False)
-        db.set_flag(c, "posting_paused_set", "2026-12-08-resume")
+        db.set_flag(c, "posting_paused_set", "2026-12-08-resume2")
     if db.get_flag(c, "pause_posting"):
         return  # nothing goes out; scheduled posts wait (rendering keeps going)
     framework.run_due(c, registry.adapters(c))
