@@ -56,7 +56,23 @@ def _yt_dlp() -> list[str] | None:
     import importlib.util
     import sys
 
+    if not importlib.util.find_spec("yt_dlp") and not _ytdlp_tried[0]:
+        # owner 2026-12-08 16:07: "install it" -> one pip install of yt-dlp (listed in pyproject) into this venv
+        import subprocess
+
+        _ytdlp_tried[0] = True
+        r = subprocess.run(
+            [sys.executable, "-m", "pip", "install", "--quiet", "yt-dlp>=2025.1"],
+            capture_output=True,
+            text=True,
+            timeout=600,
+        )
+        log.warning("yt-dlp install: rc=%s %s", r.returncode, (r.stderr or "")[-300:])
+        importlib.invalidate_caches()
     return [sys.executable, "-m", "yt_dlp"] if importlib.util.find_spec("yt_dlp") else None
+
+
+_ytdlp_tried = [False]
 
 
 GTA6_TITLE = re.compile(r"\bgta\s*(6|vi)\b|grand theft auto (6|vi)", re.I)
