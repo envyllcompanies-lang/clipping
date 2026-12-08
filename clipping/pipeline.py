@@ -279,13 +279,14 @@ def direct_clips(c: psycopg.Connection) -> None:
         return
     rows = db.all_(
         c,
-        """SELECT pc.* FROM platform_clip pc
-            WHERE pc.created_at > now() - interval '48 hours' AND pc.creator_id IS NOT NULL AND COALESCE(pc.view_count, 0) >= 500
+        """SELECT pc.* FROM platform_clip pc JOIN creator cr ON cr.id = pc.creator_id
+            WHERE pc.created_at > now() - interval '48 hours' AND COALESCE(cr.language, 'en') = ANY(%s) AND COALESCE(pc.view_count, 0) >= 500
               AND pc.duration BETWEEN 15 AND 60 AND NOT pc.trend_only
               AND NOT EXISTS (SELECT 1 FROM moment m WHERE m.signals->>'clip_id' = pc.clip_id)
               AND NOT EXISTS (SELECT 1 FROM job j WHERE j.type='vod_fetch' AND j.dedupe_key = 'direct:' || pc.clip_id)
             ORDER BY COALESCE(pc.view_count, 0)
                      / GREATEST(1.0, EXTRACT(EPOCH FROM now() - pc.created_at) / 3600.0) DESC LIMIT 6""",
+        _active_langs(),  # only languages with a live channel (owner: English only for now)
     )
     for r in rows:
         jobs.enqueue(
@@ -321,7 +322,8 @@ def youtube_clips(c: psycopg.Connection) -> None:
     creators = db.all_(
         c,
         """SELECT id, platform_id, handle FROM creator WHERE platform='youtube' AND NOT blocklisted AND NOT paused
-            ORDER BY pinned DESC, id LIMIT 30""",
+              AND COALESCE(language, 'en') = ANY(%s) ORDER BY pinned DESC, id LIMIT 30""",
+        _active_langs(),
     )
     picks = []
     for cr in creators:
@@ -392,6 +394,13 @@ def youtube_clips(c: psycopg.Connection) -> None:
             dedupe_key=f"direct:yt:{vid}",
             priority=5,
         )
+
+
+def _active_langs() -> list[str]:
+    """Stream languages that have an active channel; clips in any other language would be downloaded and dropped."""
+    return sorted(
+        {ch["stream_language"] for ch in config.channels().values() if ch.get("active", True)}
+    ) or ["en"]
 
 
 def _creator_for(c: psycopg.Connection, platform: str, platform_id: str, handle: str) -> int:
@@ -475,7 +484,9 @@ def kick_clips(c: psycopg.Connection) -> None:
     ua = {"User-Agent": "Mozilla/5.0", "Accept": "application/json"}
     for cr in db.all_(
         c,
-        "SELECT id, handle FROM creator WHERE platform='kick' AND NOT blocklisted AND NOT paused ORDER BY id LIMIT 25",
+        """SELECT id, handle FROM creator WHERE platform='kick' AND NOT blocklisted AND NOT paused
+            AND COALESCE(language, 'en') = ANY(%s) ORDER BY id LIMIT 25""",
+        _active_langs(),
     ):
         try:
             r = httpx.get(

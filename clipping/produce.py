@@ -208,7 +208,8 @@ def produce(c: psycopg.Connection, window_id: int, rng_seed: int | None = None) 
         credit_on_video=inp.direct,  # owner: small @ on the video, no names in the caption
     )
     c.execute("UPDATE clip SET packaging=%s WHERE id=%s", (db.j(pk), clip_id))
-    if pk.get("hook_pattern") != "viewer_title" and pk.get("source") != "llm":
+    feats = pk.get("features") or {}
+    if feats.get("hook_pattern") != "viewer_title" and feats.get("source") != "llm":
         # Template headlines ("X escaped the cops in GTA 6") come from event guesses and kept naming things that
         # never happened on screen. Without a viewer title or an LLM headline we can't say truthfully what the
         # clip shows, so it isn't posted.

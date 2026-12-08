@@ -261,7 +261,7 @@ def direct_version(inp: Inputs, style: dict, version: str) -> dict | None:
         return None
     L = style["length"]["short"]
     d = inp.duration
-    if d < 10 or d > max(L["max"], 60):
+    if d < 10 or d > max(L["max"], 60) + 1.0:  # Twitch's 60 s clips come out a few ms long
         return None
     pay = d * 0.6
     w_in = inp.words
