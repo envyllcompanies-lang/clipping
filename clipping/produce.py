@@ -265,7 +265,7 @@ def produce(c: psycopg.Connection, window_id: int, rng_seed: int | None = None) 
         (wd / "captions.ass").write_text(doc, encoding="utf-8")
         overlays = [_headline_overlay(rep, style, arms["text_style"], language, cp, wd, names=[w["handle"]])]
         if inp.direct:
-            overlays.append(_corner_credit(w["handle"], cp, wd))
+            overlays.append(_corner_credit(write.source_credit(w["handle"], w["platform"]), cp, wd))
         target = files.managed("renders") / f"clip{clip_id}_{vname}.mp4"
         key = engine.input_hash(w["path"], clean, p, cp, doc, arms)
         prev = db.one(c, "SELECT * FROM clip_version WHERE clip_id=%s AND version_type=%s", clip_id, vname)
@@ -352,7 +352,7 @@ def _corner_credit(handle: str, cp: dict, wd) -> dict:
         font = ImageFont.truetype("/System/Library/Fonts/Supplemental/Arial Bold.ttf", 34)
     except OSError:
         font = ImageFont.load_default()
-    text = f"@{handle}"
+    text = handle  # already "name (src)": no @, handles differ per platform
     w = int(font.getlength(text)) + 16
     im = Image.new("RGBA", (w, 50), (0, 0, 0, 0))
     ImageDraw.Draw(im).text(

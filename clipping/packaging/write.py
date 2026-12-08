@@ -71,6 +71,21 @@ def headline_issues(text: str) -> list[str]:
     return out
 
 
+SOURCE_ABBR = {
+    "twitch": "tw",
+    "youtube": "yt",
+    "kick": "kick",
+    "instagram": "ig",
+    "tiktok": "tt",
+    "facebook": "fb",
+}
+
+
+def source_credit(handle: str, platform: str) -> str:
+    """'ludwig (tw)': the creator's handle without @ and where the footage came from."""
+    return f"{handle.lstrip('@')} ({SOURCE_ABBR.get(platform, platform[:2])})"
+
+
 def clean_viewer_title(title: str | None, creator: str = "") -> str | None:
     """Viewers name Twitch clips for exactly what happens in them; clean one into a headline, or None if unusable."""
     if not title:
@@ -551,6 +566,16 @@ def package(
         "topic_tag": (tags["threads"] or [None])[0],
     }
     fields["snapchat"] = {"text": truncate(f"{body} {' '.join(tags['snapchat'])}", lim["snapchat"]["text"])}
+    if credit_on_video:
+        # Owner format (2026-12-08):  caption / blank line / "username (src)". No @ (handles differ per platform),
+        # source abbreviated, no hashtags.
+        text = f"{truncate(body, 150)}\n\n{source_credit(creator, platform)}"
+        fields["youtube"] = {**fields["youtube"], "description": text, "tags": []}
+        fields["tiktok"] = {"caption": text}
+        fields["instagram"] = {"caption": text}
+        fields["facebook"] = {"description": text}
+        fields["threads"] = {"text": text, "topic_tag": None}
+        fields["snapchat"] = {"text": text}
     ok = safe(" ".join(str(v) for f in fields.values() for v in f.values()))
     return {
         "hook_text": base["hook_text"],
