@@ -346,8 +346,30 @@ def youtube_clips(c: psycopg.Connection) -> None:
             title, dur = e.get("title") or "", e.get("duration")
             if GTA6_TITLE.search(title) and (dur is None or 15 <= dur <= 60):
                 picks.append((e.get("view_count") or 0, cr, e))
+    # Owner 2026-12-08: any GTA page counts, not only tracked streamers. Search the newest GTA 6 Shorts and keep the
+    # ones already pulling views; the uploading channel is credited "channel (yt)".
+    for q in ("ytsearchdate40:gta 6 #shorts", "ytsearchdate40:gta 6 clip", "ytsearchdate30:gta 6 tips"):
+        try:
+            r = subprocess.run(
+                [*_yt_dlp(), "-J", "--flat-playlist", q], capture_output=True, text=True, timeout=120
+            )
+            entries = (json.loads(r.stdout or "{}").get("entries") or []) if r.returncode == 0 else []
+        except (subprocess.SubprocessError, ValueError):
+            continue
+        for e in entries:
+            title, dur, views = e.get("title") or "", e.get("duration"), e.get("view_count") or 0
+            chan, chan_id = e.get("channel") or e.get("uploader"), e.get("channel_id")
+            if (
+                GTA6_TITLE.search(title)
+                and chan
+                and chan_id
+                and (dur is None or 15 <= dur <= 60)
+                and views >= 5000
+            ):
+                cid = _creator_for(c, "youtube", chan_id, chan)
+                picks.append((views, {"id": cid}, e))
     picks.sort(key=lambda x: -x[0])
-    for _views, cr, e in picks[:4]:
+    for _views, cr, e in picks[:6]:
         vid = e["id"]
         if db.scalar(c, "SELECT 1 FROM moment WHERE signals->>'clip_id'=%s", f"yt:{vid}"):
             continue
