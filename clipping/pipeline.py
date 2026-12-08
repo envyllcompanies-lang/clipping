@@ -794,6 +794,14 @@ def publisher(c: psycopg.Connection) -> None:
         )
         db.set_flag(c, "pause_posting", False)
         db.set_flag(c, "posting_paused_set", "2026-12-08-resume2")
+    if db.get_flag(c, "cancel_old_inflight") is None:  # old clip 23 started uploading in the seconds before the cancel
+        c.execute(
+            """UPDATE post p SET status='cancelled', error='old-style clip, stopped mid-upload (owner 2026-12-08)'
+                 FROM clip_version cv JOIN clip cl ON cl.id = cv.clip_id
+                WHERE p.clip_version_id = cv.id AND p.status IN ('uploading', 'retry') AND p.platform <> 'facebook'
+                  AND COALESCE(cl.edit_plan->'versions'->'short'->>'reason_code', '') <> 'viewer_clip_whole'"""
+        )
+        db.set_flag(c, "cancel_old_inflight", True)
     if db.get_flag(c, "pause_posting"):
         return  # nothing goes out; scheduled posts wait (rendering keeps going)
     framework.run_due(c, registry.adapters(c))
