@@ -238,18 +238,20 @@ def vod_fetch(c: psycopg.Connection, p: dict) -> dict:
 
 @periodic("server", "direct_clips", 900)
 def direct_clips(c: psycopg.Connection) -> None:
-    """Owner 2026-12-08: post the most-watched GTA 6 viewer clips whole. Every 15 min queue the best unused ones
+    """Owner 2026-12-08: post the fastest-spreading GTA 6 viewer clips whole (views per hour since the clip was
+    made, so a clip blowing up right now beats an old one with more total views). Every 15 min queue the best unused ones
     from the last 2 days (15-60 s, from tracked creators) at the front of the fetch queue."""
     if db.get_flag(c, "pause_extract_server"):
         return
     rows = db.all_(
         c,
         """SELECT pc.* FROM platform_clip pc
-            WHERE pc.created_at > now() - interval '48 hours' AND pc.creator_id IS NOT NULL
+            WHERE pc.created_at > now() - interval '48 hours' AND pc.creator_id IS NOT NULL AND COALESCE(pc.view_count, 0) >= 500
               AND pc.duration BETWEEN 15 AND 60 AND NOT pc.trend_only
               AND NOT EXISTS (SELECT 1 FROM moment m WHERE m.signals->>'clip_id' = pc.clip_id)
               AND NOT EXISTS (SELECT 1 FROM job j WHERE j.type='vod_fetch' AND j.dedupe_key = 'direct:' || pc.clip_id)
-            ORDER BY pc.view_count DESC NULLS LAST LIMIT 6""",
+            ORDER BY COALESCE(pc.view_count, 0)
+                     / GREATEST(1.0, EXTRACT(EPOCH FROM now() - pc.created_at) / 3600.0) DESC LIMIT 6""",
     )
     for r in rows:
         jobs.enqueue(
