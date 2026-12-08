@@ -75,6 +75,7 @@ SOURCE_ABBR = {
     "twitch": "tw",
     "youtube": "yt",
     "kick": "kick",
+    "reddit": "rd",
     "instagram": "ig",
     "tiktok": "tt",
     "facebook": "fb",

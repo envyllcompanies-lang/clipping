@@ -152,7 +152,7 @@ def vod_fetch(c: psycopg.Connection, p: dict) -> dict:
     if not clip_id:  # no viewer clip here, so nothing proves the streamer was playing GTA 6 at this point
         return {"skipped": "no viewer clip to confirm the game"}
     if p.get("url"):
-        if not GTA6_TITLE.search(p.get("clip_title") or ""):
+        if p.get("source") not in ("reddit", "kick") and not GTA6_TITLE.search(p.get("clip_title") or ""):
             return {"skipped": "not a GTA 6 video"}
     elif not _is_gta6_clip(clip_id):
         return {"skipped": "clip is from another game"}
@@ -185,9 +185,32 @@ def vod_fetch(c: psycopg.Connection, p: dict) -> dict:
     def fetch(cmd: str, secs: float):
         return subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=max(300, secs * 4))
 
-    if direct and p.get("url") and not _yt_dlp():
+    ffmpeg_src = p.get("url") and p.get("source") in ("reddit", "kick")
+    if direct and ffmpeg_src:  # Reddit (DASH playlist) / Kick (HLS): ffmpeg reads both directly
+        start_s, dur = 0.0, c_dur
+        r = subprocess.run(
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-y",
+                "-i",
+                p["url"],
+                "-t",
+                "90",
+                "-c",
+                "copy",
+                "-f",
+                "mpegts",
+                str(tmp),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=600,
+        )
+    elif direct and p.get("url") and not _yt_dlp():
         raise jobs.Deferred("yt-dlp not installed yet", 3600)
-    if direct and p.get("url"):  # a YouTube Short from the creator's own channel, whole
+    elif direct and p.get("url"):  # a YouTube Short from the creator's own channel, whole
         start_s, dur = 0.0, c_dur
         r = subprocess.run(
             [
@@ -229,6 +252,17 @@ def vod_fetch(c: psycopg.Connection, p: dict) -> dict:
         c.execute("""UPDATE "window" SET status='unrecoverable' WHERE id=%s""", (wid,))
         tmp.unlink(missing_ok=True)
         raise jobs.PermanentError(f"VOD range fetch failed: {(r.stderr or r.stdout)[-400:]}")
+    if direct and p.get("url"):  # someone else's page watermark/handle burned in -> never posted (owner rule)
+        from clipping.gate import screens
+
+        wm = screens.watermark_hits(str(tmp), c_dur)
+        if wm:
+            tmp.unlink(missing_ok=True)
+            c.execute("""UPDATE "window" SET status='unrecoverable' WHERE id=%s""", (wid,))
+            c.execute(
+                "UPDATE moment SET status='discarded', reason=%s WHERE id=%s", (f"watermark: {wm[0]}", mid)
+            )
+            return {"skipped": f"watermark ({wm[0]})"}
     os.replace(tmp, out)
     c.execute("""UPDATE "window" SET path=%s, status='extracted' WHERE id=%s""", (str(out), wid))
     files.register(c, out, "window", "window", wid)  # expiry from storage.max_age_h.window
@@ -336,6 +370,111 @@ def youtube_clips(c: psycopg.Connection) -> None:
             dedupe_key=f"direct:yt:{vid}",
             priority=5,
         )
+
+
+def _creator_for(c: psycopg.Connection, platform: str, platform_id: str, handle: str) -> int:
+    return db.scalar(
+        c,
+        """INSERT INTO creator(platform, platform_id, handle, language) VALUES (%s,%s,%s,'en')
+           ON CONFLICT (platform, platform_id) DO UPDATE SET handle=EXCLUDED.handle RETURNING id""",
+        platform,
+        platform_id,
+        handle,
+    )
+
+
+def _queue_direct(
+    c: psycopg.Connection, source: str, key: str, url: str, creator_id: int, title: str, dur: float
+):
+    import datetime as dt
+
+    if db.scalar(c, "SELECT 1 FROM moment WHERE signals->>'clip_id'=%s", key):
+        return
+    jobs.enqueue(
+        c,
+        "vod_fetch",
+        {
+            "direct": True,
+            "source": source,
+            "url": url,
+            "clip_id": key,
+            "video_id": None,
+            "creator_id": creator_id,
+            "vod_start": dt.datetime.now(dt.UTC).isoformat(),
+            "start_s": 0.0,
+            "duration_s": dur,
+            "clip_start_s": 0.0,
+            "clip_duration_s": dur,
+            "clip_title": title,
+        },
+        dedupe_key=f"direct:{key}",
+        priority=4,
+    )
+
+
+@periodic("server", "reddit_clips", 3600)
+def reddit_clips(c: psycopg.Connection) -> None:
+    """Owner 2026-12-08: viral GTA videos from r/GTA6 and r/GTA (today's top posts, public JSON, no account).
+    Videos only, 10-90 s, 500+ upvotes, not NSFW; credited 'username (rd)'. Watermarked ones are dropped after
+    download."""
+    import httpx
+
+    if db.get_flag(c, "pause_extract_server"):
+        return
+    ua = {"User-Agent": "gta-clips/1.0 (by envyllcompanies)"}
+    for sub in ("GTA6", "GTA"):
+        try:
+            data = httpx.get(
+                f"https://www.reddit.com/r/{sub}/top.json?t=day&limit=40", headers=ua, timeout=20
+            ).json()
+        except Exception:  # noqa: BLE001
+            continue
+        for ch in (data.get("data") or {}).get("children", []):
+            d = ch.get("data") or {}
+            rv = ((d.get("media") or {}).get("reddit_video")) or {}
+            dur = float(rv.get("duration") or 0)
+            if not d.get("is_video") or d.get("over_18") or d.get("score", 0) < 500 or not 10 <= dur <= 90:
+                continue
+            url = rv.get("dash_url") or rv.get("hls_url")
+            author = d.get("author") or "reddit"
+            if not url or author in ("[deleted]", "AutoModerator"):
+                continue
+            cid = _creator_for(c, "reddit", author, author)
+            _queue_direct(c, "reddit", f"rd:{d['id']}", url, cid, d.get("title") or "", dur)
+
+
+@periodic("server", "kick_clips", 3600)
+def kick_clips(c: psycopg.Connection) -> None:
+    """Owner 2026-12-08: GTA clips from the tracked Kick creators (today's most-viewed), credited 'name (kick)'."""
+    import httpx
+
+    if db.get_flag(c, "pause_extract_server"):
+        return
+    ua = {"User-Agent": "Mozilla/5.0", "Accept": "application/json"}
+    for cr in db.all_(
+        c,
+        "SELECT id, handle FROM creator WHERE platform='kick' AND NOT blocklisted AND NOT paused ORDER BY id LIMIT 25",
+    ):
+        try:
+            r = httpx.get(
+                f"https://kick.com/api/v2/channels/{cr['handle']}/clips?sort=view&time=day",
+                headers=ua,
+                timeout=20,
+            )
+            clips_ = r.json().get("clips", []) if r.status_code == 200 else []
+        except Exception:  # noqa: BLE001
+            continue
+        for cl in clips_[:5]:
+            cat = ((cl.get("category") or {}).get("name") or "").lower()
+            dur = float(cl.get("duration") or 0)
+            url = cl.get("video_url") or cl.get("clip_url")
+            if (
+                "grand theft auto" in cat
+                and 10 <= dur <= 90
+                and url
+                and (cl.get("views") or cl.get("view_count") or 0) >= 200
+            ):
+                _queue_direct(c, "kick", f"kk:{cl.get('id')}", url, cr["id"], cl.get("title") or "", dur)
 
 
 @periodic("server", "revive_guard_paused", 600)

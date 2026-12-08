@@ -118,7 +118,7 @@ def explicit_passes(report: dict, thresh: float = 0.45, frames_over: int = 1) ->
     )
 
 
-def _frame_text(video: str, t: float, tmp: Path) -> str:
+def _frame_text(video: str, t: float, tmp: Path, full: bool = False) -> str:
     import cv2
     import pytesseract
 
@@ -132,7 +132,7 @@ def _frame_text(video: str, t: float, tmp: Path) -> str:
     if img is None:
         return ""
     h = img.shape[0]
-    band = cv2.cvtColor(img[h // 2 :], cv2.COLOR_BGR2GRAY)  # gameplay band of the stacked layout
+    band = cv2.cvtColor(img if full else img[h // 2 :], cv2.COLOR_BGR2GRAY)  # default: gameplay band
     band = cv2.resize(band, None, fx=0.75, fy=0.75)
     return pytesseract.image_to_string(band, config="--psm 11")
 
@@ -147,6 +147,23 @@ def menu_report(video: str, duration_s: float, n: int = 6) -> dict:
             hits.append(m.group(0).lower() if m else None)
     flagged = [h for h in hits if h]
     return {"opening_menu": bool(hits[0]), "menu_share": len(flagged) / len(hits), "hits": hits}
+
+
+WATERMARK_WORDS = re.compile(
+    r"tik\s*tok|instagram|reels|youtube|capcut|snapchat|@\s?[a-z0-9_.]{3,}|\bfollow\b|\bsubscribe\b", re.I
+)
+
+
+def watermark_hits(video: str, duration_s: float, n: int = 4) -> list[str]:
+    """Another page's watermark or handle burned into the video (owner: never post those). OCR on n frames."""
+    times = [duration_s * (i + 1) / (n + 1) for i in range(n)]
+    hits = []
+    with tempfile.TemporaryDirectory() as d:
+        for t in times:
+            m = WATERMARK_WORDS.search(_frame_text(video, t, Path(d), full=True) or "")
+            if m:
+                hits.append(m.group(0))
+    return hits
 
 
 def passes(report: dict, max_share: float = 0.34) -> tuple[bool, str]:
