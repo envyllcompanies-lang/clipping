@@ -275,6 +275,8 @@ def direct_clips(c: psycopg.Connection) -> None:
     """Owner 2026-12-08: post the fastest-spreading GTA 6 viewer clips whole (views per hour since the clip was
     made, so a clip blowing up right now beats an old one with more total views). Every 15 min queue the best unused ones
     from the last 2 days (15-60 s, from tracked creators) at the front of the fetch queue."""
+    if True:  # owner 2026-12-08 15:38: stop pulling and editing Twitch/Kick clips; viral YouTube Shorts only
+        return
     if db.get_flag(c, "pause_extract_server"):
         return
     from pathlib import Path
@@ -326,6 +328,8 @@ def direct_clips(c: psycopg.Connection) -> None:
 def youtube_clips(c: psycopg.Connection) -> None:
     """Owner 2026-12-08: also take GTA 6 Shorts from the tracked creators' own YouTube channels (their footage, no
     other page's watermark). Listed with yt-dlp (no API quota), top by views, 15-60 s, posted whole."""
+    if True:  # owner 2026-12-08 15:38: stop pulling and editing Twitch/Kick clips; viral YouTube Shorts only
+        return
     import datetime as dt
     import json
     import subprocess
@@ -461,6 +465,8 @@ def reddit_clips(c: psycopg.Connection) -> None:
     """Owner 2026-12-08: viral GTA videos from r/GTA6 and r/GTA (today's top posts, public JSON, no account).
     Videos only, 10-90 s, 500+ upvotes, not NSFW; credited 'username (rd)'. Watermarked ones are dropped after
     download."""
+    if True:  # owner 2026-12-08 15:38: stop pulling and editing Twitch/Kick clips; viral YouTube Shorts only
+        return
     import httpx
 
     if db.get_flag(c, "pause_extract_server"):
@@ -490,6 +496,8 @@ def reddit_clips(c: psycopg.Connection) -> None:
 @periodic("server", "kick_clips", 3600)
 def kick_clips(c: psycopg.Connection) -> None:
     """Owner 2026-12-08: GTA clips from the tracked Kick creators (today's most-viewed), credited 'name (kick)'."""
+    if True:  # owner 2026-12-08 15:38: stop pulling and editing Twitch/Kick clips; viral YouTube Shorts only
+        return
     import httpx
 
     if db.get_flag(c, "pause_extract_server"):
@@ -831,6 +839,16 @@ def community_scan(c: psycopg.Connection) -> None:
             log.warning("community discover failed: %s", e)
     service.scan(c, _yt_dlp())
     service.cleanup(c)
+
+
+@periodic("server", "viral_shorts", 1200)
+def viral_shorts(c: psycopg.Connection) -> None:
+    """Owner 2026-12-08: the most viral GTA 6 YouTube Shorts, posted untouched with our caption + 'channel (yt)'."""
+    from clipping.community import service, shorts
+
+    if db.get_flag(c, "pause_extract_server"):
+        return
+    shorts.scan(c, _yt_dlp(), service.channels(c))
 
 
 @periodic("server", "community_publisher", 60)

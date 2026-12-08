@@ -31,3 +31,12 @@ def test_caption_format_and_own_wording():
     line, blank, credit = out.split("\n")
     assert blank == "" and credit == "BanditGorillaGaming (yt)"
     assert "exactly where it is" not in line and "stat boosts" in line
+
+
+def test_short_caption_is_ours():
+    from clipping.community.shorts import clip_line
+
+    t = "This NPC did NOT expect that 😭 #gta6 #shorts"
+    line = clip_line(t, "abc")
+    assert "#" not in line and line != t and "npc" in line.lower()
+    assert clip_line("#gta6 #shorts", "x") == "GTA 6 is wild for this 😭"

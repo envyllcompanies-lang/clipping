@@ -22,8 +22,13 @@ from clipping.publish.base import PublishError, TokenError, TransientError
 
 log = logging.getLogger("clipping.community")
 
-PLATFORMS = ("instagram", "facebook", "threads")
-SPACING_H = 2.0  # one community post per account every 2 hours
+PLATFORMS = ("instagram", "facebook", "threads", "youtube")
+SPACING_H = 2.0  # one guide carousel per account every 2 hours
+SHORT_SPACING_MIN = {
+    "instagram": 20,
+    "facebook": 10,
+    "threads": 10,
+}  # reposted Shorts (IG caps ~50 posts/day)
 HOURS = range(7, 23)  # local time on the channel
 MAX_ATTEMPTS = 4
 
@@ -84,7 +89,7 @@ def _container_start(c, g: meta._Graph, acc: dict, post: dict, row: dict) -> Non
         urls.append(u)
         return u
 
-    if post["kind"] == "video":
+    if post["kind"] in ("video", "short"):
         it = items[0]
         data = (
             {"media_type": "REELS", "video_url": url_for(it), "share_to_feed": "true", text_key: text}
@@ -162,7 +167,12 @@ def _container_poll(c, g: meta._Graph, acc: dict, row: dict) -> None:
 def _facebook(c, g: meta.Facebook, acc: dict, post: dict, row: dict) -> None:
     page = acc["platform_account_id"]
     items, text = post["media"], post["caption"]
-    if post["kind"] == "video":
+    if post["kind"] == "short":  # vertical Short -> Facebook Reel (same upload path as the clips)
+        from clipping.publish.base import Payload
+
+        r = g.publish(Payload("facebook", acc, items[0]["path"], {"description": text}))
+        pid = r.platform_post_id
+    elif post["kind"] == "video":
         with open(items[0]["path"], "rb") as fh:
             d = g.call("POST", f"{page}/videos", acc, data={"description": text}, files={"source": fh})
         pid = d.get("id")
@@ -184,6 +194,29 @@ def _facebook(c, g: meta.Facebook, acc: dict, post: dict, row: dict) -> None:
             data[f"attached_media[{i}]"] = json.dumps({"media_fbid": mid})
         pid = g.call("POST", f"{page}/feed", acc, data=data)["id"]
     _set(c, row["id"], status="live", platform_post_id=pid, posted_at=dt.datetime.now(dt.UTC))
+
+
+def _youtube(c, ad, acc: dict, post: dict, row: dict) -> None:
+    """The Short itself, uploaded as-is. Title = our caption line; description = the full caption with the credit.
+    (YouTube has no API for community posts, so carousels don't go here.)"""
+    from clipping.publish.base import Payload
+
+    line = post["caption"].split("\n")[0]
+    title = (line if len(line) <= 90 else line[:90].rsplit(" ", 1)[0]) + " #Shorts"
+    private = acc.get("mode") == "fallback"
+    body = {
+        "snippet": {"title": title[:100], "description": post["caption"], "categoryId": "20"},
+        "status": {
+            "privacyStatus": "private" if private else "public",
+            "selfDeclaredMadeForKids": False,
+            "containsSyntheticMedia": False,
+        },
+    }
+    r = ad.publish(Payload("youtube", acc, post["media"][0]["path"], body, meta={"private": private}))
+    c.execute(
+        "INSERT INTO quota_use(account_id,platform,scope) VALUES (%s,%s,'publish')", (acc["id"], "youtube")
+    )
+    _set(c, row["id"], status="live", platform_post_id=r.platform_post_id, posted_at=dt.datetime.now(dt.UTC))
 
 
 def _local_hour(acc: dict, now: dt.datetime) -> int:
@@ -223,6 +256,8 @@ def run(c: psycopg.Connection, now: dt.datetime | None = None) -> dict:
             if row["status"] == "starting":
                 if acc["platform"] == "facebook":
                     _facebook(c, ads["facebook"], acc, post, row)
+                elif acc["platform"] == "youtube":
+                    _youtube(c, ads["youtube"], acc, post, row)
                 elif tunnel.healthy():
                     _container_start(c, ads[acc["platform"]], acc, post, row)
             else:
@@ -233,43 +268,58 @@ def run(c: psycopg.Connection, now: dt.datetime | None = None) -> dict:
         r2 = db.one(c, "SELECT status FROM community_publish WHERE id=%s", row["id"])
         if r2 and r2["status"] == "live":
             done["live"] += 1
-    # 2) start the next post on any account that's due
+    # 2) start the next post on any account that's due: Shorts on their own fast cadence, carousels every 2 h
     for acc in accs.values():
         if _local_hour(acc, now) not in HOURS:
             continue
-        recent = db.scalar(
+        if db.scalar(
             c,
-            """SELECT 1 FROM community_publish WHERE account_id=%s
-                AND (status IN ('starting','uploading') OR created_at > %s - make_interval(hours => %s))""",
+            "SELECT 1 FROM community_publish WHERE account_id=%s AND status IN ('starting','uploading')",
             acc["id"],
-            now,
-            SPACING_H,
-        )
-        if recent:
+        ):
             continue
-        post = db.one(
-            c,
-            """SELECT * FROM community_post cp WHERE cp.status='ready' AND jsonb_array_length(cp.media) > 0
-                 AND NOT EXISTS (SELECT 1 FROM community_publish x WHERE x.community_post_id=cp.id AND x.platform=%s)
-               ORDER BY cp.created_at DESC LIMIT 1""",
-            acc["platform"],
-        )
-        if not post:
-            continue
-        db.one(
-            c,
-            """INSERT INTO community_publish(community_post_id, account_id, platform) VALUES (%s,%s,%s)
-               ON CONFLICT DO NOTHING RETURNING id""",
-            post["id"],
-            acc["id"],
-            acc["platform"],
-        )
-        done["started"] += 1
-    # 3) a post every connected platform has finished with is published (its files can go)
+        plan = [(["short"], SHORT_SPACING_MIN.get(acc["platform"], 10))]
+        if acc["platform"] != "youtube":
+            plan.append((["images", "video"], SPACING_H * 60))
+        for kinds, minutes in plan:
+            recent = db.scalar(
+                c,
+                """SELECT 1 FROM community_publish x JOIN community_post cp ON cp.id = x.community_post_id
+                    WHERE x.account_id=%s AND cp.kind = ANY(%s) AND x.created_at > %s - make_interval(mins => %s)""",
+                acc["id"],
+                kinds,
+                now,
+                int(minutes),
+            )
+            if recent:
+                continue
+            post = db.one(
+                c,
+                """SELECT * FROM community_post cp WHERE cp.status='ready' AND cp.kind = ANY(%s)
+                     AND jsonb_array_length(cp.media) > 0
+                     AND NOT EXISTS (SELECT 1 FROM community_publish x WHERE x.community_post_id=cp.id AND x.platform=%s)
+                   ORDER BY COALESCE(cp.likes, 0) DESC, cp.created_at DESC LIMIT 1""",
+                kinds,
+                acc["platform"],
+            )
+            if not post:
+                continue
+            db.one(
+                c,
+                """INSERT INTO community_publish(community_post_id, account_id, platform) VALUES (%s,%s,%s)
+                   ON CONFLICT DO NOTHING RETURNING id""",
+                post["id"],
+                acc["id"],
+                acc["platform"],
+            )
+            done["started"] += 1
+            break
+    # 3) a post every connected platform has finished with is published (its files can go); YouTube only takes Shorts
+    plats = {a["platform"] for a in accs.values()}
     c.execute(
         """UPDATE community_post cp SET status='published' WHERE cp.status='ready'
             AND (SELECT count(*) FROM community_publish x WHERE x.community_post_id=cp.id
-                 AND x.status IN ('live','failed')) >= %s""",
-        (len({a["platform"] for a in accs.values()}) or 99,),
+                 AND x.status IN ('live','failed')) >= CASE WHEN cp.kind='short' THEN %s ELSE %s END""",
+        (len(plats) or 99, len(plats - {"youtube"}) or 99),
     )
     return done
