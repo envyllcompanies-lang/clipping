@@ -21,7 +21,7 @@ PHOTO_MIN = 0.12
 END_CARD_MAX = 0.20
 CTA = re.compile(
     r"\b(which|how many|what|did|do|would|have)\b[^?]{0,60}\byou\b[^?]{0,40}\?|comment|let (me|us) know|"
-    r"\bfollow\b|\bsubscribe\b|\bsave this\b|tag a friend",
+    r"\bfollow (us|me|for)\b|\bsubscribe\b|tag a friend",
     re.I,
 )
 PROMO = re.compile(
@@ -79,7 +79,7 @@ def slide_verdict(img_bgr: np.ndarray, last: bool = False) -> str | None:
     words = " ".join(full_text(img_bgr).split())
     if CTA.search(words):
         return f"end card / call to action: {CTA.search(words).group(0)[:40]!r}"
-    if last and ps < END_CARD_MAX:
+    if last and ps < END_CARD_MAX and "?" in words:
         return f"end card ({ps:.0%} picture)"
     m = WATERMARK_WORDS.search(center_text(img_bgr)) or PROMO.search(words)
     if m and not m.group(0).startswith("@"):  # OCR turns busy screenshots into fake '@handles'

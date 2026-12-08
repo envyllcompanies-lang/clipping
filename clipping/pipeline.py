@@ -837,7 +837,7 @@ def community_scan(c: psycopg.Connection) -> None:
             service.discover(c, httpx.Client(timeout=30, headers=source.HEADERS, cookies=source.COOKIES))
         except Exception as e:  # noqa: BLE001 - discovery is best effort
             log.warning("community discover failed: %s", e)
-    if db.get_flag(c, "community_refilter_v1") is None:  # first slide filter dropped map/outfit cards: retake
+    if db.get_flag(c, "community_refilter_v2") is None:  # first slide filter dropped map/outfit cards: retake
         import shutil
         from pathlib import Path
 
@@ -851,7 +851,7 @@ def community_scan(c: psycopg.Connection) -> None:
                 shutil.rmtree(Path(m["path"]).parent, ignore_errors=True)
             c.execute("DELETE FROM community_publish WHERE community_post_id=%s", (r["id"],))
             c.execute("DELETE FROM community_post WHERE id=%s", (r["id"],))
-        db.set_flag(c, "community_refilter_v1", True)
+        db.set_flag(c, "community_refilter_v2", True)
     service.scan(c, _yt_dlp())
     service.cleanup(c)
 
