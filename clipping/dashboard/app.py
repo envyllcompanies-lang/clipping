@@ -708,12 +708,16 @@ def moments_page(c=Depends(conn), user=Depends(owner)):
             r["wstatus"] or "",
             html.escape(((r["signals"] or {}).get("clip_title") or "")[:80]),
             html.escape(str(r["result"] or "")[:160]),
+            html.escape(r["jstat"] or ""),
+            html.escape((r["path"] or "")[-24:]),
         ]
         for r in db.all_(
             c,
             """SELECT m.id, m.created_at, m.status, m.reason, m.signals, cr.handle, w.id wid, w.status wstatus,
-                      (SELECT j.result FROM job j WHERE j.type='build' AND j.dedupe_key='build:' || w.id
-                        ORDER BY j.id DESC LIMIT 1) result
+                      (SELECT j.result FROM job j WHERE j.type='build' AND j.payload->>'window_id' = w.id::text
+                        ORDER BY j.id DESC LIMIT 1) result,
+                      (SELECT j.status || ' ' || COALESCE(left(j.last_error, 120), '') FROM job j WHERE j.type='build'
+                        AND j.payload->>'window_id' = w.id::text ORDER BY j.id DESC LIMIT 1) jstat, w.path
                  FROM moment m JOIN stream s ON s.id=m.stream_id JOIN creator cr ON cr.id=s.creator_id
                  LEFT JOIN "window" w ON w.moment_id=m.id ORDER BY m.id DESC LIMIT 60""",
         )
@@ -721,7 +725,7 @@ def moments_page(c=Depends(conn), user=Depends(owner)):
     return table(
         user,
         "Moments",
-        ["Moment", "Created", "Creator", "Status", "Reason", "Window", "Window status", "Title", "Build result"],
+        ["Moment", "Created", "Creator", "Status", "Reason", "Window", "Window status", "Title", "Build result", "Build job", "Path"],
         rows,
     )
 
