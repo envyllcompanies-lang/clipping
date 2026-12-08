@@ -882,34 +882,6 @@ def viral_shorts(c: psycopg.Connection) -> None:
     shorts.scan(c, _yt_dlp(), service.channels(c))
 
 
-@periodic("server", "free_space", 1800)
-def free_space(c: psycopg.Connection) -> None:
-    """Owner 2026-12-08: "you should be making space as you go". When the Mac drops under 8 GB free, clear caches that
-    rebuild themselves (Homebrew downloads, pip/npm/yarn caches, Xcode build products and simulator caches). Never
-    documents, photos, app data or the Trash. Runs detached so the scheduler never waits on it."""
-    import shutil as sh
-    import subprocess
-    from pathlib import Path
-
-    home = Path.home()
-    if sh.disk_usage(home).free / 1e9 >= 8:
-        return
-    targets = [
-        home / "Library/Caches/Homebrew",
-        home / "Library/Caches/pip",
-        home / "Library/Caches/Yarn",
-        home / "Library/Caches/node-gyp",
-        home / ".npm/_cacache",
-        home / ".cache/pip",
-        home / "Library/Developer/Xcode/DerivedData",
-        home / "Library/Developer/CoreSimulator/Caches",
-    ]
-    rm = " ".join(f"'{t}'/*" for t in targets if t.exists())
-    script = f"rm -rf {rm} 2>/dev/null; command -v brew >/dev/null && brew cleanup -s --prune=all >/dev/null 2>&1; true"
-    log.warning("free_space: under 8 GB free, clearing rebuildable caches")
-    subprocess.Popen(["/bin/sh", "-c", script], start_new_session=True)
-
-
 @periodic("server", "community_publisher", 60)
 def community_publisher(c: psycopg.Connection) -> None:
     from clipping.community import publish
