@@ -824,7 +824,7 @@ def community_scan(c: psycopg.Connection) -> None:
 
     from clipping.community import service
 
-    if db.get_flag(c, "pause_extract_server"):
+    if db.get_flag(c, "pause_heavy_server"):  # small files (a Short or a few images), deleted once posted
         return
     last = float(db.get_flag(c, "community_discover_at") or 0)
     if time.time() - last > 86400:
@@ -846,7 +846,7 @@ def viral_shorts(c: psycopg.Connection) -> None:
     """Owner 2026-12-08: the most viral GTA 6 YouTube Shorts, posted untouched with our caption + 'channel (yt)'."""
     from clipping.community import service, shorts
 
-    if db.get_flag(c, "pause_extract_server"):
+    if db.get_flag(c, "pause_heavy_server"):  # small files (a Short or a few images), deleted once posted
         return
     shorts.scan(c, _yt_dlp(), service.channels(c))
 
