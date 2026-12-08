@@ -133,7 +133,7 @@ def take(c: psycopg.Connection, p: source.Post, client: httpx.Client, ytdlp: lis
             if img is None:
                 dropped.append({"slide": i, "why": "download failed"})
                 continue
-            why = media.slide_verdict(img)
+            why = media.slide_verdict(img, last=i == len(p.images) - 1)
             if why:
                 dropped.append({"slide": i, "why": why})
                 f.unlink(missing_ok=True)

@@ -12,10 +12,18 @@ import numpy as np
 
 from clipping.community.source import COOKIES, HEADERS
 
-# Share of a 128x128 thumbnail whose 3x3 neighbourhood is flat (luma std < 3). Measured 2026-12-08 on Bandit Gorilla
-# Gaming carousels: game screenshots (with title text and map insets) 19-43 %, text-only cards and the channel's
-# mascot end cards 52-61 %.
-FLAT_MAX = 0.48
+# Share of the slide that is picture rather than flat card or lettering: 16x16 blocks of a 256x256 copy whose
+# luma varies (std > 5) with mostly mid-tones (> 45 % of pixels away from the block's extremes; lettering is two-tone).
+# Measured 2026-12-08 on Bandit Gorilla Gaming carousels: full screenshots 33-63 %, cards with small outfit
+# screenshots 14-20 %, text-only cards 7-11 %. End cards (mascot + "which one did you get first?") are dropped by
+# their question, or when they're the last slide and under END_CARD_MAX.
+PHOTO_MIN = 0.12
+END_CARD_MAX = 0.20
+CTA = re.compile(
+    r"\b(which|how many|what|did|do|would|have)\b[^?]{0,60}\byou\b[^?]{0,40}\?|comment|let (me|us) know|"
+    r"\bfollow\b|\bsubscribe\b|\bsave this\b|tag a friend",
+    re.I,
+)
 PROMO = re.compile(
     r"\bsubscribe\b|\bfollow (us|me|for)\b|link in bio|\bmerch\b|\bdiscord\b|\bpatreon\b|tik\s*tok|instagram|"
     r"giveaway|\bsponsor",
@@ -23,15 +31,28 @@ PROMO = re.compile(
 )
 
 
-def flat_share(img_bgr: np.ndarray) -> float:
+def photo_share(img_bgr: np.ndarray) -> float:
     import cv2
 
-    g = cv2.cvtColor(cv2.resize(img_bgr, (128, 128), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)
-    g = g.astype(np.float32)
-    m = cv2.blur(g, (3, 3), borderType=cv2.BORDER_REFLECT)
-    m2 = cv2.blur(g * g, (3, 3), borderType=cv2.BORDER_REFLECT)
-    sd = np.sqrt(np.maximum(m2 - m * m, 0))[1:-1, 1:-1]
-    return float((sd < 3).mean())
+    g = cv2.cvtColor(cv2.resize(img_bgr, (256, 256), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)
+    b = g.astype(np.float32).reshape(16, 16, 16, 16).swapaxes(1, 2).reshape(256, 256)  # 256 blocks x 256 px
+    mn, mx = b.min(1, keepdims=True), b.max(1, keepdims=True)
+    rg = mx - mn
+    mid = ((b > mn + 0.2 * rg) & (b < mx - 0.2 * rg)).mean(1)
+    photo = (b.std(1) > 5) & (rg[:, 0] > 10) & (mid > 0.45)
+    return float(photo.mean())
+
+
+def full_text(img_bgr: np.ndarray) -> str:
+    try:
+        import cv2
+        import pytesseract
+    except ImportError:
+        return ""
+    try:
+        return pytesseract.image_to_string(cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY), config="--psm 11")
+    except Exception:  # noqa: BLE001
+        return ""
 
 
 def center_text(img_bgr: np.ndarray) -> str:
@@ -48,17 +69,21 @@ def center_text(img_bgr: np.ndarray) -> str:
         return ""
 
 
-def slide_verdict(img_bgr: np.ndarray) -> str | None:
-    """None if the slide shows the game; otherwise why it's dropped."""
+def slide_verdict(img_bgr: np.ndarray, last: bool = False) -> str | None:
+    """None if the slide shows the game (screenshots, map, outfits, even inside a card); otherwise why it's dropped."""
     from clipping.gate.screens import WATERMARK_WORDS
 
-    fs = flat_share(img_bgr)
-    if fs > FLAT_MAX:
-        return f"not game footage (flat {fs:.0%})"
-    txt = center_text(img_bgr)
-    m = WATERMARK_WORDS.search(txt) or PROMO.search(txt)
-    if m:
-        return f"mark/promo in the middle: {m.group(0)!r}"
+    ps = photo_share(img_bgr)
+    if ps < PHOTO_MIN:
+        return f"no game picture ({ps:.0%} picture)"
+    words = " ".join(full_text(img_bgr).split())
+    if CTA.search(words):
+        return f"end card / call to action: {CTA.search(words).group(0)[:40]!r}"
+    if last and ps < END_CARD_MAX:
+        return f"end card ({ps:.0%} picture)"
+    m = WATERMARK_WORDS.search(center_text(img_bgr)) or PROMO.search(words)
+    if m and not m.group(0).startswith("@"):  # OCR turns busy screenshots into fake '@handles'
+        return f"mark/promo: {m.group(0)!r}"
     return None
 
 
