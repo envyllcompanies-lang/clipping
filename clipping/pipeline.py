@@ -277,6 +277,19 @@ def direct_clips(c: psycopg.Connection) -> None:
     from the last 2 days (15-60 s, from tracked creators) at the front of the fetch queue."""
     if db.get_flag(c, "pause_extract_server"):
         return
+    from pathlib import Path
+
+    if db.get_flag(c, "rebuild_direct_v1") is None:  # once: clips the headline-gate bug dropped (2026-12-08)
+        for r in db.all_(
+            c,
+            """SELECT w.id, w.path FROM moment m JOIN "window" w ON w.moment_id = m.id
+                WHERE (m.signals->>'direct')::boolean AND m.status = 'discarded'
+                  AND m.reason IN ('no truthful headline', 'no valid boundaries')
+                  AND m.created_at > now() - interval '1 day'""",
+        ):
+            if r["path"] and Path(r["path"]).exists():
+                jobs.enqueue(c, "build", {"window_id": r["id"]}, dedupe_key=f"rebuild:{r['id']}", priority=5)
+        db.set_flag(c, "rebuild_direct_v1", True)
     rows = db.all_(
         c,
         """SELECT pc.* FROM platform_clip pc JOIN creator cr ON cr.id = pc.creator_id
