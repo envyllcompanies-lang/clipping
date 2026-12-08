@@ -415,15 +415,18 @@ def posts(c=Depends(conn), user=Depends(owner)):
             str(p["scheduled_at"])[:16],
             p["attempts"],
             (p["error"] or "")[:300],
+            f"{p['clip_id']}: " + html.escape((p["hook"] or "")[:50]),
         ]
         for p in db.all_(
             c,
-            """SELECT p.*, ch.key FROM post p JOIN account a ON a.id=p.account_id JOIN channel ch ON ch.id=a.channel_id
+            """SELECT p.*, ch.key, cv.clip_id, cl.packaging->>'hook_text' hook FROM post p
+                 JOIN account a ON a.id=p.account_id JOIN channel ch ON ch.id=a.channel_id
+                 JOIN clip_version cv ON cv.id=p.clip_version_id JOIN clip cl ON cl.id=cv.clip_id
                 WHERE p.status <> 'live' ORDER BY (p.status LIKE 'failed%%') DESC, p.scheduled_at LIMIT 150""",
         )
     ]
     return table(
-        user, "Posts", ["ID", "Channel", "Platform", "Status", "Scheduled", "Tries", "Last error"], rows
+        user, "Posts", ["ID", "Channel", "Platform", "Status", "Scheduled", "Tries", "Last error", "Clip"], rows
     )
 
 
