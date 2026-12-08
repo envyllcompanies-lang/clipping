@@ -51,15 +51,12 @@ def vod_fetch_check(c: psycopg.Connection, p: dict) -> dict:
     return {"requested": bool(req)}
 
 
-def _yt_dlp() -> list[str]:
-    """Command prefix for yt-dlp (installed into this venv from PyPI on first use: it's a declared dependency)."""
+def _yt_dlp() -> list[str] | None:
+    """Command prefix for yt-dlp if the owner has installed it in this venv; None otherwise (YouTube source off)."""
     import importlib.util
-    import subprocess
     import sys
 
-    if importlib.util.find_spec("yt_dlp") is None:
-        subprocess.run([sys.executable, "-m", "pip", "install", "-q", "yt-dlp"], check=False, timeout=300)
-    return [sys.executable, "-m", "yt_dlp"]
+    return [sys.executable, "-m", "yt_dlp"] if importlib.util.find_spec("yt_dlp") else None
 
 
 GTA6_TITLE = re.compile(r"\bgta\s*(6|vi)\b|grand theft auto (6|vi)", re.I)
@@ -188,6 +185,8 @@ def vod_fetch(c: psycopg.Connection, p: dict) -> dict:
     def fetch(cmd: str, secs: float):
         return subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=max(300, secs * 4))
 
+    if direct and p.get("url") and not _yt_dlp():
+        raise jobs.Deferred("yt-dlp not installed yet", 3600)
     if direct and p.get("url"):  # a YouTube Short from the creator's own channel, whole
         start_s, dur = 0.0, c_dur
         r = subprocess.run(
@@ -281,7 +280,7 @@ def youtube_clips(c: psycopg.Connection) -> None:
     import json
     import subprocess
 
-    if db.get_flag(c, "pause_extract_server"):
+    if db.get_flag(c, "pause_extract_server") or not _yt_dlp():
         return
     creators = db.all_(
         c,
