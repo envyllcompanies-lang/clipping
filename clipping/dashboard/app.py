@@ -694,6 +694,38 @@ def queue_page(c=Depends(conn), user=Depends(owner)):
     return table(user, "Job queue", ["Type", "Status", "Jobs", "Oldest", "Latest error"], rows)
 
 
+@app.get("/moments", response_class=HTMLResponse)
+def moments_page(c=Depends(conn), user=Depends(owner)):
+    """Newest moments with their window and why they were kept or dropped, to see where clips go missing."""
+    rows = [
+        [
+            r["id"],
+            str(r["created_at"])[5:16],
+            r["handle"] or "",
+            ("direct " if (r["signals"] or {}).get("direct") else "") + (r["status"] or ""),
+            html.escape((r["reason"] or "")[:160]),
+            r["wid"] or "",
+            r["wstatus"] or "",
+            html.escape(((r["signals"] or {}).get("clip_title") or "")[:80]),
+            html.escape(str(r["result"] or "")[:160]),
+        ]
+        for r in db.all_(
+            c,
+            """SELECT m.id, m.created_at, m.status, m.reason, m.signals, cr.handle, w.id wid, w.status wstatus,
+                      (SELECT j.result FROM job j WHERE j.type='build' AND j.dedupe_key='build:' || w.id
+                        ORDER BY j.id DESC LIMIT 1) result
+                 FROM moment m JOIN stream s ON s.id=m.stream_id JOIN creator cr ON cr.id=s.creator_id
+                 LEFT JOIN "window" w ON w.moment_id=m.id ORDER BY m.id DESC LIMIT 60""",
+        )
+    ]
+    return table(
+        user,
+        "Moments",
+        ["Moment", "Created", "Creator", "Status", "Reason", "Window", "Window status", "Title", "Build result"],
+        rows,
+    )
+
+
 @app.get("/setup", response_class=HTMLResponse)
 def setup(c=Depends(conn), user=Depends(owner), code: str | None = None):
     try:
