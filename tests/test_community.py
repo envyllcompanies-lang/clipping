@@ -45,9 +45,8 @@ def test_text_cards_dropped_game_pictures_kept():
 
 def test_caption_format_and_own_wording():
     src = "Every permanent stat boost in GTA 6, and exactly where it is 📍"
-    out = caption.caption(src, "BanditGorillaGaming", 9)
-    line, blank, credit = out.split("\n")
-    assert blank == "" and credit == "BanditGorillaGaming (yt)"
+    line = caption.caption(src, "BanditGorillaGaming", 9)
+    assert "\n" not in line and "(yt)" not in line
     assert "exactly where it is" not in line and "stat boosts" in line
 
 

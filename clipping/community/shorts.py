@@ -22,11 +22,17 @@ from clipping.core import db
 log = logging.getLogger("clipping.community")
 
 GTA6 = re.compile(r"\bgta\s*(6|vi)\b|grand theft auto (6|vi)", re.I)
+# owner 2026-12-09: rank by gameplay + virality, not by "GTA 6" in the title (that filtered out the biggest ones)
 SEARCHES = (
     "ytsearch60:gta 6 shorts",
-    "ytsearch40:gta 6 funny",
-    "ytsearch40:gta 6 moments",
-    "ytsearchdate60:gta 6 #shorts",
+    "ytsearch50:gta shorts",
+    "ytsearch40:gta funny moments",
+    "ytsearch40:gta 5 shorts",
+    "ytsearch40:gaming shorts",
+    "ytsearch40:gameplay funny moments shorts",
+    "ytsearch40:video game moments shorts",
+    "ytsearchdate60:gta #shorts",
+    "ytsearchdate40:gaming #shorts",
 )
 MIN_VIEWS = 50_000
 MAX_AGE_D = 7
@@ -52,9 +58,9 @@ def candidates(ytdlp: list[str], channels: list[str]) -> list[dict]:
     for q in lists:
         args = ["-J", "--flat-playlist"] + (["--playlist-end", "20"] if q.startswith("http") else [])
         for e in _run(ytdlp, *args, q).get("entries") or []:
-            vid, title = e.get("id"), e.get("title") or ""
+            vid = e.get("id")
             dur, views = e.get("duration"), e.get("view_count") or 0
-            if not vid or vid in seen or (not q.startswith("http") and not GTA6.search(title)):
+            if not vid or vid in seen:
                 continue
             if dur and dur > MAX_S:
                 continue
@@ -165,8 +171,11 @@ def scan(c: psycopg.Connection, ytdlp: list[str] | None, channels: list[str], pe
         if not db.scalar(c, "SELECT 1 FROM community_post WHERE source_key=%s", f"short:{e['id']}")
     ]
     scored = []
-    for e in cands[:60]:
+    cands.sort(key=lambda e: -(e.get("view_count") or 0))  # look up the most-watched first
+    for e in cands[:80]:
         d = details(ytdlp, e["id"])
+        if "Gaming" not in (d.get("categories") or []) and not GTA6.search(d.get("title") or ""):
+            continue  # gameplay only (YouTube's Gaming category, or plainly GTA)
         s = viral_score(d)
         if s > 0 and (d.get("view_count") or 0) >= MIN_VIEWS and (d.get("duration") or 0) <= MAX_S:
             h, w = d.get("height") or 0, d.get("width") or 0
@@ -194,7 +203,7 @@ def scan(c: psycopg.Connection, ytdlp: list[str] | None, channels: list[str], pe
             else:
                 items = [{"type": "video", "path": path, "duration": dur}]
                 line = llm_clip_line(d.get("title") or "", c) or clip_line(d.get("title") or "", vid)
-                text = f"{line}\n\n{cap.source_credit(handle, 'youtube')}"
+                text = line  # owner 2026-12-09: no credit line
         if status != "ready":
             shutil.rmtree(folder, ignore_errors=True)
         row = db.one(

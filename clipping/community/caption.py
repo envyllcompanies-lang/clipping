@@ -7,7 +7,7 @@ from __future__ import annotations
 import hashlib
 import re
 
-from clipping.packaging.write import similar, source_credit
+from clipping.packaging.write import similar
 
 _EMOJI = re.compile("[\U0001f000-\U0001faff\U00002600-\U000027bf\U0001f900-\U0001f9ff‍️←-⇿⬀-⯿]+")
 _GTA = re.compile(r"\b(in|for|of)?\s*(grand theft auto|gta)\s*(vi|6)\b\??", re.I)
@@ -169,4 +169,4 @@ def llm_line(text: str, n: int, c=None) -> str | None:
 
 def caption(text: str, handle: str, n: int, c=None, seed: str = "") -> str:
     line = llm_line(text, n, c) or our_line(text, n, seed)
-    return f"{line}\n\n{source_credit(handle, 'youtube')}"
+    return line  # owner 2026-12-09: caption only, no credit line
