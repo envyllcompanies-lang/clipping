@@ -43,13 +43,18 @@ def _run(ytdlp: list[str], *args: str, timeout: int = 120) -> dict:
 
 def candidates(ytdlp: list[str], channels: list[str]) -> list[dict]:
     seen, out = set(), []
-    lists = [*SEARCHES, *(f"https://www.youtube.com/@{h}/shorts" for h in channels)]
+    # channels first (the owner's subscriptions lead), then searches; channel tabs are GTA pages, so their Shorts
+    # don't need "GTA 6" in the title
+    lists = [
+        *(h if h.startswith("http") else f"https://www.youtube.com/@{h}/shorts" for h in channels),
+        *SEARCHES,
+    ]
     for q in lists:
         args = ["-J", "--flat-playlist"] + (["--playlist-end", "20"] if q.startswith("http") else [])
         for e in _run(ytdlp, *args, q).get("entries") or []:
             vid, title = e.get("id"), e.get("title") or ""
             dur, views = e.get("duration"), e.get("view_count") or 0
-            if not vid or vid in seen or not GTA6.search(title + " " + q):
+            if not vid or vid in seen or (not q.startswith("http") and not GTA6.search(title)):
                 continue
             if dur and dur > MAX_S:
                 continue
@@ -160,7 +165,7 @@ def scan(c: psycopg.Connection, ytdlp: list[str] | None, channels: list[str], pe
         if not db.scalar(c, "SELECT 1 FROM community_post WHERE source_key=%s", f"short:{e['id']}")
     ]
     scored = []
-    for e in cands[:40]:
+    for e in cands[:60]:
         d = details(ytdlp, e["id"])
         s = viral_score(d)
         if s > 0 and (d.get("view_count") or 0) >= MIN_VIEWS and (d.get("duration") or 0) <= MAX_S:
@@ -209,3 +214,46 @@ def scan(c: psycopg.Connection, ytdlp: list[str] | None, channels: list[str], pe
             n += 1
             log.info("short %s queued from %s (%s views)", vid, handle, d.get("view_count"))
     return n
+
+
+def subscriptions(c: psycopg.Connection) -> list[str]:
+    """Shorts tabs of every channel the owner's YouTube account (EnvyGTA) subscribes to (owner 2026-12-08: "I'm
+    going to start subscribing to channels so you can find the best clips"). Uses the connected account's read-only
+    scope; no quota cost beyond 1 unit per 50 subscriptions."""
+    import httpx
+
+    from clipping.publish import registry
+
+    acc = db.one(
+        c,
+        "SELECT * FROM account WHERE platform='youtube' AND status IN ('connected','verified') ORDER BY id LIMIT 1",
+    )
+    if not acc:
+        return []
+    try:
+        tok = registry.token_provider(c)(acc)
+    except Exception:  # noqa: BLE001 - no token: skip this source
+        return []
+    out, page = [], None
+    for _ in range(4):
+        params = {"part": "snippet", "mine": "true", "maxResults": 50}
+        if page:
+            params["pageToken"] = page
+        r = httpx.get(
+            "https://www.googleapis.com/youtube/v3/subscriptions",
+            params=params,
+            headers={"Authorization": f"Bearer {tok}"},
+            timeout=30,
+        )
+        if r.status_code >= 400:
+            log.warning("subscriptions: %s %s", r.status_code, r.text[:200])
+            break
+        d = r.json()
+        for it in d.get("items", []):
+            cid = ((it.get("snippet") or {}).get("resourceId") or {}).get("channelId")
+            if cid:
+                out.append(f"https://www.youtube.com/channel/{cid}/shorts")
+        page = d.get("nextPageToken")
+        if not page:
+            break
+    return out

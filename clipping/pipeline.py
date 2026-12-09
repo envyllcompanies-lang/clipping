@@ -879,7 +879,7 @@ def viral_shorts(c: psycopg.Connection) -> None:
 
     if db.get_flag(c, "pause_heavy_server"):  # small files (a Short or a few images), deleted once posted
         return
-    shorts.scan(c, _yt_dlp(), service.channels(c))
+    shorts.scan(c, _yt_dlp(), shorts.subscriptions(c) + service.channels(c))
 
 
 @periodic("server", "free_space", 1800)
