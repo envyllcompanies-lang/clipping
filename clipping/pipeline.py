@@ -916,6 +916,13 @@ def community_publisher(c: psycopg.Connection) -> None:
 
     if db.get_flag(c, "pause_posting") or db.get_flag(c, "global_pause"):
         return
+    if (
+        db.get_flag(c, "community_drop_credit") is None
+    ):  # owner 2026-12-09: no credit line on queued posts either
+        c.execute(
+            "UPDATE community_post SET caption = split_part(caption, E'\\n\\n', 1) WHERE status='ready' AND caption LIKE '%%(yt)'"
+        )
+        db.set_flag(c, "community_drop_credit", True)
     publish.run(c)
 
 
