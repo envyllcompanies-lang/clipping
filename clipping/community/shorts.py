@@ -221,6 +221,10 @@ def scan(c: psycopg.Connection, ytdlp: list[str] | None, channels: list[str], pe
         )
         if row and status == "ready":
             n += 1
+            # a page that produced a viral gameplay Short gets checked first from now on (owner: add good fits)
+            known = list(db.get_flag(c, "community_channels") or [])
+            if handle and handle != "youtube" and handle not in known:
+                db.set_flag(c, "community_channels", (known + [handle])[-60:])
             log.info("short %s queued from %s (%s views)", vid, handle, d.get("view_count"))
     return n
 

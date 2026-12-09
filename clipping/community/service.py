@@ -84,7 +84,7 @@ def channels(c: psycopg.Connection) -> list[str]:
         if h and h.lower() not in seen:
             seen.add(h.lower())
             out.append(h)
-    return out[:40]
+    return out[:70]
 
 
 def discover(c: psycopg.Connection, client: httpx.Client) -> list[str]:
