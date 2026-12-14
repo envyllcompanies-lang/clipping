@@ -34,8 +34,9 @@ SEARCHES = (
     "ytsearchdate60:gta #shorts",
     "ytsearchdate40:gaming #shorts",
 )
-MIN_VIEWS = 50_000
-MAX_AGE_D = 7
+# owner 2026-12-13: post every 10 min, so take more of them; ranking by views/hour still puts the most viral first
+MIN_VIEWS = 10_000
+MAX_AGE_D = 14
 MAX_S = 90
 
 
@@ -157,7 +158,7 @@ def download(ytdlp: list[str], vid: str, dst) -> str | None:
     return str(out) if out.exists() else None
 
 
-def scan(c: psycopg.Connection, ytdlp: list[str] | None, channels: list[str], per_run: int = 8) -> int:
+def scan(c: psycopg.Connection, ytdlp: list[str] | None, channels: list[str], per_run: int = 20) -> int:
     """Queue the most viral unused GTA 6 Shorts. Ones with another page's big mark across the middle are skipped."""
     from clipping.core import media as cm
     from clipping.gate.screens import watermark_hits

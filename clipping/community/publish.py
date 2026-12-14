@@ -18,17 +18,18 @@ from clipping.community import media
 from clipping.community.service import ensure_tables
 from clipping.core import db
 from clipping.publish import meta
-from clipping.publish.base import PublishError, TokenError, TransientError
+from clipping.publish.base import PublishError, QuotaExceeded, TokenError, TransientError
 
 log = logging.getLogger("clipping.community")
 
 PLATFORMS = ("instagram", "facebook", "threads", "youtube")
 SPACING_H = 2.0  # one guide carousel per account every 2 hours
 SHORT_SPACING_MIN = {
-    "instagram": 20,
+    "instagram": 10,
     "facebook": 10,
     "threads": 10,
-}  # reposted Shorts (IG caps ~50 posts/day)
+    "youtube": 10,
+}  # owner 2026-12-13: a Short every 10 min on every platform; IG's own 24 h publishing limit is checked live below
 HOURS = range(7, 23)  # local time on the channel
 MAX_ATTEMPTS = 4
 
@@ -38,7 +39,7 @@ def _accounts(c: psycopg.Connection) -> list[dict]:
         c,
         """SELECT a.*, ch.time_zone FROM account a JOIN channel ch ON ch.id = a.channel_id
             WHERE a.platform = ANY(%s) AND a.status IN ('connected', 'verified') AND NOT ch.paused
-              AND a.platform_account_id IS NOT NULL""",
+              AND a.platform_account_id IS NOT NULL AND (a.paused_until IS NULL OR a.paused_until < now())""",
         list(PLATFORMS),
     )
 
@@ -219,6 +220,16 @@ def _youtube(c, ad, acc: dict, post: dict, row: dict) -> None:
     _set(c, row["id"], status="live", platform_post_id=r.platform_post_id, posted_at=dt.datetime.now(dt.UTC))
 
 
+def _ig_has_room(ad, acc: dict) -> bool:
+    """Instagram's own rolling 24 h publishing limit (content_publishing_limit), so posting every 10 min never runs
+    into it; a failed check doesn't block posting."""
+    try:
+        left = ad.remaining_quota(acc) if ad else None
+    except Exception:  # noqa: BLE001
+        return True
+    return left is None or left > 1
+
+
 def _local_hour(acc: dict, now: dt.datetime) -> int:
     try:
         return now.astimezone(ZoneInfo(acc.get("time_zone") or "America/New_York")).hour
@@ -262,6 +273,20 @@ def run(c: psycopg.Connection, now: dt.datetime | None = None) -> dict:
                     _container_start(c, ads[acc["platform"]], acc, post, row)
             else:
                 _container_poll(c, ads[acc["platform"]], acc, row)
+        except QuotaExceeded as e:  # the platform's real daily limit: wait for its reset, then post this one
+            log.warning(
+                "community publish %s (%s) waits for quota reset at %s: %s",
+                row["id"],
+                acc["platform"],
+                e.until,
+                e,
+            )
+            if e.scope == "project":
+                c.execute("UPDATE account SET paused_until=%s WHERE platform=%s", (e.until, acc["platform"]))
+            else:
+                c.execute("UPDATE account SET paused_until=%s WHERE id=%s", (e.until, acc["id"]))
+            c.execute("DELETE FROM community_publish WHERE id=%s", (row["id"],))
+            continue
         except PublishError as e:
             log.warning("community publish %s (%s) failed: %s", row["id"], acc["platform"], e)
             _fail(c, row, e)
@@ -303,6 +328,8 @@ def run(c: psycopg.Connection, now: dt.datetime | None = None) -> dict:
                 acc["platform"],
             )
             if not post:
+                continue
+            if acc["platform"] == "instagram" and not _ig_has_room(ads.get("instagram"), acc):
                 continue
             db.one(
                 c,
