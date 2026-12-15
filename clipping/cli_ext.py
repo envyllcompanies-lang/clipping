@@ -11,6 +11,11 @@ def register(sub):
     w.add_argument("--once", action="store_true")
     w.set_defaults(fn=_worker)
 
+    br = sub.add_parser("browser", help="TikTok web posting and YouTube Private-to-Public flips (clipping.browserpost)")
+    br.add_argument("action", choices=["login", "run"])
+    br.add_argument("--show", action="store_true", help="run with a visible window")
+    br.set_defaults(fn=_browser)
+
     dsh = sub.add_parser("dashboard", help="dashboard (doc 23)")
     dsh.add_argument("action", choices=["serve", "create-owner"])
     dsh.add_argument("--email")
@@ -232,3 +237,15 @@ def _radar(a):
                 print(
                     f"{r['language']} #{r['rank']:>3} {r['handle']:<20} {r['score']:.3f} {'*' if r['selected'] else ' '} {r['selection_reason'] or ''}"
                 )
+
+
+def _browser(a):
+    from clipping.browserpost import browser, runner
+
+    if not browser.available():
+        print("Playwright isn't installed: run  ~/clipping/.venv/bin/pip install playwright")
+        return
+    if a.action == "login":
+        runner.login()
+    else:
+        print(json.dumps(runner.run_once(headless=not a.show)))

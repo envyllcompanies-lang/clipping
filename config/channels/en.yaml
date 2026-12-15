@@ -131,7 +131,7 @@ posting_slots:  # every 10 min 06:00-23:50 ET; each account spreads its daily ca
 - '23:30'
 - '23:40'
 - '23:50'
-warmup_days: 3
+warmup_days: 0  # owner 2026-12-15: no warm-up, post up to each platform cap
 profanity:
   youtube: mask
   tiktok: mask

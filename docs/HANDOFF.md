@@ -1,0 +1,61 @@
+# Handoff: running Clipping without Claude
+
+Written 2026-12-15 so any developer, AI agent or script can keep the system running. Nothing here needs Claude.
+
+## What runs, and where
+
+Everything runs on the owner's MacBook under launchd (`scripts/mac-install.sh`): the worker, the dashboard
+(http://127.0.0.1:8000), the Cloudflare tunnel and a keep-awake job. `scripts/mac-status.sh` shows health. Code that
+changes on disk is picked up automatically (`clipping/core/selfupdate.py`); there is no deploy step.
+
+Current posting (English pages only, `config/channels/en.yaml`):
+
+| Platform | How it posts | Visibility |
+|---|---|---|
+| YouTube (EnvyGTA) | `community/publish.py` via the Data API | Lands Private (unverified Google project); `browserpost` flips it Public in YouTube Studio |
+| Facebook (Envygta Page) | Graph API | Public |
+| Instagram (envy_gta) | Graph API | Public. **Needs envy_gta linked to the Envygta Page** (owner, in the Instagram app) |
+| Threads (envy_gta) | Threads API | Public. Needs reconnecting as envy_gta |
+| TikTok | `browserpost` through TikTok Studio's web uploader (the TikTok app is still in sandbox) | Public |
+| Snapchat | Not yet (owner: later) | |
+
+A Short goes out every 10 min per account from 07:00 to 23:00, up to each platform's daily limit
+(`config/platforms.yaml` `limit_24h`); TikTok is spread to ~15/day. Warm-up is off (`warmup_days: 0`).
+
+## The browser poster (`clipping/browserpost/`)
+
+Runs inside the worker every minute (`pipeline.browser_poster`), in its own thread, with a persistent browser profile at
+`var/browser-profile`. It:
+
+1. uploads queued TikTok rows (`community_publish.platform='tiktok' AND status='starting'`) through TikTok Studio;
+2. opens each YouTube upload from the last 7 days that isn't in `browser_flip` and sets it Public.
+
+One-time setup on the Mac: double-click `Set up browser poster.command` (installs Playwright, opens a window to sign in
+to TikTok and YouTube Studio). By hand: `.venv/bin/pip install playwright` then `.venv/bin/clip browser login`.
+Manual pass: `.venv/bin/clip browser run [--show]`.
+
+If a site signs out, the flag `browser_signed_out` records it, TikTok drops out of the rotation and the log says to run
+`clip browser login` again. If TikTok or YouTube changes its page layout, fix the selectors in `tiktok_web.py` /
+`youtube_flip.py` (watch `var/logs/worker.log` for `browser poster` lines). Posting TikTok through its website is
+against TikTok's automation terms; the 15/day spread keeps it near normal use.
+
+## Things that still need a person
+
+- **YouTube sign-in expires every 7 days** while the Google project `gtaclipper-515704` is in "Testing". Fix once,
+  either way: (a) Google Auth Platform → Branding: add a homepage and privacy-policy URL on a registered domain, then
+  Audience → Publish app (stays unverified; refresh tokens stop expiring); or (b) put the EnvyCars uploader's OAuth
+  client (`~/envy-youtube-pipeline/client_secret.json`) into `.env` as `GOOGLE_OAUTH_CLIENT_ID/SECRET` and
+  `GOOGLE_CLOUD_PROJECT`, then reconnect. Until then: dashboard → Accounts → YouTube → Reconnect, weekly.
+- **The tunnel address changes when the Mac restarts** (`var/public_url`). OAuth reconnects need the current
+  `https://<tunnel>/<platform>/callback` added to the Meta app (Facebook Login for Business → Valid OAuth Redirect
+  URIs), the Threads app and the TikTok sandbox (Login Kit → Redirect URI). Token refreshes don't need it. A fixed
+  domain (e.g. a named Cloudflare tunnel on envyforged.com) removes this.
+- **Instagram**: link envy_gta to the Envygta Facebook Page, then dashboard → Accounts → Instagram → Reconnect.
+- **Threads**: sign in to threads.com as envy_gta, then Reconnect.
+- **Platform reviews** (YouTube API audit, TikTok app review, Meta App Review) would make every post Public through the
+  APIs and retire the browser poster; they need public policy pages first (doc 29).
+
+## For an AI or developer taking over
+
+Read `CLAUDE.md` (conventions, decisions), `docs/00-build-plan.md`, then the component doc you're touching. Tests:
+`pytest`; lint: `ruff`. Secrets are only in `.env` on the Mac; never commit them.
