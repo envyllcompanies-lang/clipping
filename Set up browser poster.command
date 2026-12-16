@@ -8,11 +8,11 @@ if [ ! -d "/Applications/Google Chrome.app" ]; then
   .venv/bin/playwright install chromium
 fi
 echo
-echo "2/3  A browser window is opening. Sign in to TikTok and to YouTube Studio (EnvyGTA),"
-echo "     then CLOSE that browser window to continue."
+echo "2/3  A browser window is opening. Sign in on every tab: TikTok, YouTube Studio (EnvyGTA), Facebook,"
+echo "     Instagram (envy_gta) and Threads (envy_gta). Then CLOSE that browser window to continue."
 .venv/bin/clip browser login
 echo
-echo "3/3  Test pass (flips any Private YouTube uploads, posts a queued TikTok if there is one)..."
+echo "3/3  Test pass (flips Private YouTube uploads, posts anything queued for TikTok, Facebook, Instagram, Threads)..."
 .venv/bin/clip browser run
 echo
 echo "All set. The worker now does this on its own. You can close this window."

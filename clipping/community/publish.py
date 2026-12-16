@@ -22,7 +22,13 @@ from clipping.publish.base import PublishError, QuotaExceeded, TokenError, Trans
 
 log = logging.getLogger("clipping.community")
 
-PLATFORMS = ("instagram", "facebook", "threads", "youtube", "tiktok")  # tiktok: posted by browserpost (owner 2026-12-15)
+PLATFORMS = (
+    "instagram",
+    "facebook",
+    "threads",
+    "youtube",
+    "tiktok",
+)  # tiktok: posted by browserpost (owner 2026-12-15)
 SPACING_H = 2.0  # one guide carousel per account every 2 hours
 SHORT_SPACING_MIN = {
     "instagram": 10,
@@ -36,18 +42,24 @@ MAX_ATTEMPTS = 4
 
 
 def _accounts(c: psycopg.Connection) -> list[dict]:
-    rows = db.all_(
-        c,
-        """SELECT a.*, ch.time_zone FROM account a JOIN channel ch ON ch.id = a.channel_id
-            WHERE a.platform = ANY(%s) AND a.status IN ('connected', 'verified') AND NOT ch.paused
-              AND a.platform_account_id IS NOT NULL AND (a.paused_until IS NULL OR a.paused_until < now())""",
-        list(PLATFORMS),
-    )
+    """API platforms need a connected account; platforms the browser can post to right now (clipping.browserpost)
+    only need the channel to be in use (some account on it connected)."""
     from clipping.browserpost import runner
 
-    if not runner.tiktok_ready(c):  # TikTok only joins once the browser poster can actually post
-        rows = [a for a in rows if a["platform"] != "tiktok"]
-    return rows
+    bp = runner.active(c)
+    return db.all_(
+        c,
+        """SELECT a.*, ch.time_zone FROM account a JOIN channel ch ON ch.id = a.channel_id
+            WHERE a.platform = ANY(%s) AND NOT ch.paused AND (a.paused_until IS NULL OR a.paused_until < now())
+              AND (
+                (a.platform <> ALL(%s::text[]) AND a.status IN ('connected', 'verified') AND a.platform_account_id IS NOT NULL)
+                OR (a.platform = ANY(%s::text[]) AND EXISTS (SELECT 1 FROM account b WHERE b.channel_id = a.channel_id
+                                                     AND b.status IN ('connected', 'verified')))
+              )""",
+        list(PLATFORMS),
+        bp,
+        bp,
+    )
 
 
 def _public(c: psycopg.Connection, path: str, owner_id: int) -> str:
@@ -258,6 +270,9 @@ def run(c: psycopg.Connection, now: dt.datetime | None = None) -> dict:
     from clipping.core import tunnel
     from clipping.publish import registry
 
+    from clipping.browserpost import runner
+
+    bp = set(runner.active(c))  # posted through the browser this pass; the rest through their APIs
     ensure_tables(c)
     now = now or dt.datetime.now(dt.UTC)
     ads = registry.adapters(c)
@@ -270,7 +285,7 @@ def run(c: psycopg.Connection, now: dt.datetime | None = None) -> dict:
             continue
         post = db.one(c, "SELECT * FROM community_post WHERE id=%s", row["community_post_id"])
         try:
-            if acc["platform"] == "tiktok":
+            if acc["platform"] in bp:
                 continue  # the browser poster (clipping.browserpost) uploads these
             if row["status"] == "starting":
                 if acc["platform"] == "facebook":
@@ -312,7 +327,7 @@ def run(c: psycopg.Connection, now: dt.datetime | None = None) -> dict:
         ):
             continue
         plan = [(["short"], SHORT_SPACING_MIN.get(acc["platform"], 10))]
-        if acc["platform"] not in ("youtube", "tiktok"):  # carousels only where the API takes them
+        if acc["platform"] != "youtube" and acc["platform"] not in bp:  # carousels: API platforms only
             plan.append((["images", "video"], SPACING_H * 60))
         for kinds, minutes in plan:
             recent = db.scalar(
@@ -355,6 +370,6 @@ def run(c: psycopg.Connection, now: dt.datetime | None = None) -> dict:
         """UPDATE community_post cp SET status='published' WHERE cp.status='ready'
             AND (SELECT count(*) FROM community_publish x WHERE x.community_post_id=cp.id
                  AND x.status IN ('live','failed')) >= CASE WHEN cp.kind='short' THEN %s ELSE %s END""",
-        (len(plats) or 99, len(plats - {"youtube", "tiktok"}) or 99),
+        (len(plats) or 99, len(plats - {"youtube"} - bp)),
     )
     return done

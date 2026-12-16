@@ -13,9 +13,9 @@ Current posting (English pages only, `config/channels/en.yaml`):
 | Platform | How it posts | Visibility |
 |---|---|---|
 | YouTube (EnvyGTA) | `community/publish.py` via the Data API | Lands Private (unverified Google project); `browserpost` flips it Public in YouTube Studio |
-| Facebook (Envygta Page) | Graph API | Public |
-| Instagram (envy_gta) | Graph API | Public. **Needs envy_gta linked to the Envygta Page** (owner, in the Instagram app) |
-| Threads (envy_gta) | Threads API | Public. Needs reconnecting as envy_gta |
+| Facebook (Envygta Page) | `browserpost` through Business Suite's reel composer (no "via GTACLIPPER"); Graph API until the browser is signed in | Public |
+| Instagram (envy_gta) | `browserpost` through instagram.com (no API connection or Page link needed) | Public |
+| Threads (envy_gta) | `browserpost` through threads.com | Public |
 | TikTok | `browserpost` through TikTok Studio's web uploader (the TikTok app is still in sandbox) | Public |
 | Snapchat | Not yet (owner: later) | |
 
@@ -27,16 +27,18 @@ A Short goes out every 10 min per account from 07:00 to 23:00, up to each platfo
 Runs inside the worker every minute (`pipeline.browser_poster`), in its own thread, with a persistent browser profile at
 `var/browser-profile`. It:
 
-1. uploads queued TikTok rows (`community_publish.platform='tiktok' AND status='starting'`) through TikTok Studio;
+1. uploads the oldest queued Short per browser platform (`runner.BROWSER`: TikTok, Facebook, Instagram, Threads)
+   through each site's normal web uploader (`tiktok_web.py`, `meta_web.py`); a platform the browser can't post to
+   yet (Playwright missing, or signed out) keeps its API path if it has one;
 2. opens each YouTube upload from the last 7 days that isn't in `browser_flip` and sets it Public.
 
 One-time setup on the Mac: double-click `Set up browser poster.command` (installs Playwright, opens a window to sign in
-to TikTok and YouTube Studio). By hand: `.venv/bin/pip install playwright` then `.venv/bin/clip browser login`.
+to TikTok, YouTube Studio, Facebook, Instagram and Threads). By hand: `.venv/bin/pip install playwright` then `.venv/bin/clip browser login`.
 Manual pass: `.venv/bin/clip browser run [--show]`.
 
 If a site signs out, the flag `browser_signed_out` records it, TikTok drops out of the rotation and the log says to run
 `clip browser login` again. If TikTok or YouTube changes its page layout, fix the selectors in `tiktok_web.py` /
-`youtube_flip.py` (watch `var/logs/worker.log` for `browser poster` lines). Posting TikTok through its website is
+`youtube_flip.py` / `meta_web.py` (watch `var/logs/worker.log` for `browser poster` lines). Posting TikTok through its website is
 against TikTok's automation terms; the 15/day spread keeps it near normal use.
 
 ## Things that still need a person
@@ -50,8 +52,6 @@ against TikTok's automation terms; the 15/day spread keeps it near normal use.
   `https://<tunnel>/<platform>/callback` added to the Meta app (Facebook Login for Business → Valid OAuth Redirect
   URIs), the Threads app and the TikTok sandbox (Login Kit → Redirect URI). Token refreshes don't need it. A fixed
   domain (e.g. a named Cloudflare tunnel on envyforged.com) removes this.
-- **Instagram**: link envy_gta to the Envygta Facebook Page, then dashboard → Accounts → Instagram → Reconnect.
-- **Threads**: sign in to threads.com as envy_gta, then Reconnect.
 - **Platform reviews** (YouTube API audit, TikTok app review, Meta App Review) would make every post Public through the
   APIs and retire the browser poster; they need public policy pages first (doc 29).
 

@@ -22,9 +22,34 @@ DDL = """CREATE TABLE IF NOT EXISTS browser_flip (
   video_id text PRIMARY KEY, result text NOT NULL, flipped_at timestamptz NOT NULL DEFAULT now())"""
 
 
+def _posters() -> dict:
+    from clipping.browserpost import meta_web, tiktok_web
+
+    return {
+        "tiktok": tiktok_web.upload,
+        "facebook": meta_web.facebook,
+        "instagram": meta_web.instagram,
+        "threads": meta_web.threads,
+    }
+
+
+# owner 2026-12-15: post like a person on these (no "via GTACLIPPER"); YouTube stays on the API + flip
+BROWSER = ("tiktok", "facebook", "instagram", "threads")
+
+
+def ready(c, platform: str) -> bool:
+    """A browser platform joins the Shorts rotation only once the browser can post there (signed in), so its rows
+    never block file cleanup."""
+    return browser.available() and not (db.get_flag(c, SIGNED_OUT) or {}).get(platform)
+
+
+def active(c) -> list[str]:
+    """Browser platforms that can post right now; the rest keep their API path (if connected) meanwhile."""
+    return [p for p in BROWSER if ready(c, p)]
+
+
 def tiktok_ready(c) -> bool:
-    """TikTok joins the Shorts rotation only once the browser can post (so its rows never block file cleanup)."""
-    return browser.available() and not (db.get_flag(c, SIGNED_OUT) or {}).get("tiktok")
+    return ready(c, "tiktok")
 
 
 def kick() -> None:
@@ -60,16 +85,17 @@ def _mark_signed_out(c, site: str, value: bool) -> None:
 
 
 def run_once(headless: bool | None = None) -> dict:
-    out = {"tiktok": 0, "youtube": 0}
+    out = {"youtube": 0}
     with db.connect() as c:
         if db.get_flag(c, "pause_posting") or db.get_flag(c, "global_pause"):
             return out
         c.execute(DDL)
-        tik = db.all_(
+        tik = db.all_(  # the oldest queued Short per browser platform
             c,
-            """SELECT x.*, cp.caption, cp.media FROM community_publish x
+            """SELECT DISTINCT ON (x.platform) x.*, cp.caption, cp.media FROM community_publish x
                  JOIN community_post cp ON cp.id = x.community_post_id
-                WHERE x.platform='tiktok' AND x.status='starting' ORDER BY x.id LIMIT 1""",
+                WHERE x.platform = ANY(%s) AND x.status='starting' ORDER BY x.platform, x.id""",
+            list(BROWSER),
         )
         yts = db.all_(
             c,
@@ -81,20 +107,22 @@ def run_once(headless: bool | None = None) -> dict:
         if not tik and not yts:
             return out
         with browser.session(headless) as ctx:
-            from clipping.browserpost import tiktok_web, youtube_flip
+            from clipping.browserpost import youtube_flip
 
+            posters = _posters()
             for r in tik:
+                plat = r["platform"]
                 media = r["media"] or []
                 try:
-                    tiktok_web.upload(ctx, media[0]["path"], r["caption"] or "")
+                    posters[plat](ctx, media[0]["path"], r["caption"] or "")
                     c.execute(
                         "UPDATE community_publish SET status='live', posted_at=%s, platform_post_id='web' WHERE id=%s",
                         (dt.datetime.now(dt.UTC), r["id"]),
                     )
-                    _mark_signed_out(c, "tiktok", False)
-                    out["tiktok"] += 1
+                    _mark_signed_out(c, plat, False)
+                    out[plat] = out.get(plat, 0) + 1
                 except browser.NotSignedIn:
-                    _mark_signed_out(c, "tiktok", True)
+                    _mark_signed_out(c, plat, True)
                     c.execute("DELETE FROM community_publish WHERE id=%s", (r["id"],))  # retried after login
                 except Exception as e:  # noqa: BLE001
                     att = r["attempts"] + 1
@@ -103,7 +131,7 @@ def run_once(headless: bool | None = None) -> dict:
                         "UPDATE community_publish SET attempts=%s, status=%s, error=%s WHERE id=%s",
                         (att, status, f"browser: {e}"[:500], r["id"]),
                     )
-                    log.warning("browser poster: TikTok post %s attempt %s failed: %s", r["id"], att, e)
+                    log.warning("browser poster: %s post %s attempt %s failed: %s", plat, r["id"], att, e)
             for r in yts:
                 try:
                     res = youtube_flip.flip(ctx, r["vid"])
@@ -126,11 +154,18 @@ def run_once(headless: bool | None = None) -> dict:
 def login() -> None:
     """Open a visible window on TikTok and YouTube Studio so the owner can sign in once; sessions are kept."""
     with browser.session(headless=False) as ctx:
-        a = ctx.new_page()
-        a.goto("https://www.tiktok.com/login")
-        b = ctx.new_page()
-        b.goto("https://studio.youtube.com")
-        print("Sign in to TikTok and YouTube Studio in the window, then close the window to finish.")
+        for url in (
+            "https://www.tiktok.com/login",
+            "https://studio.youtube.com",
+            "https://www.facebook.com/login",
+            "https://www.instagram.com/accounts/login/",
+            "https://www.threads.com/login",
+        ):
+            ctx.new_page().goto(url)
+        print(
+            "Sign in on every tab (TikTok, YouTube Studio, Facebook, Instagram envy_gta, Threads envy_gta),"
+        )
+        print("then close the window to finish.")
         while ctx.pages:  # done when the owner closes the window
             try:
                 ctx.pages[0].wait_for_timeout(1000)
