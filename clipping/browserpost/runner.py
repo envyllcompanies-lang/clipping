@@ -23,9 +23,10 @@ DDL = """CREATE TABLE IF NOT EXISTS browser_flip (
 
 
 def _posters() -> dict:
-    from clipping.browserpost import meta_web, tiktok_web
+    from clipping.browserpost import meta_web, tiktok_web, youtube_web
 
     return {
+        "youtube": youtube_web.upload,
         "tiktok": tiktok_web.upload,
         "facebook": meta_web.facebook,
         "instagram": meta_web.instagram,
@@ -33,8 +34,9 @@ def _posters() -> dict:
     }
 
 
-# owner 2026-12-15: post like a person on these (no "via GTACLIPPER"); YouTube stays on the API + flip
-BROWSER = ("tiktok", "facebook", "instagram", "threads")
+# owner 2026-12-15/16: post like a person on these (no "via GTACLIPPER"; YouTube goes up Public with no weekly
+# re-login). While the browser can't post to one, it keeps its API path (YouTube's lands Private and gets flipped).
+BROWSER = ("youtube", "tiktok", "facebook", "instagram", "threads")
 
 
 def ready(c, platform: str) -> bool:
@@ -101,13 +103,14 @@ def run_once(headless: bool | None = None) -> dict:
             c,
             """SELECT DISTINCT x.platform_post_id AS vid FROM community_publish x
                 WHERE x.platform='youtube' AND x.status='live' AND x.platform_post_id IS NOT NULL
+                  AND x.platform_post_id <> 'web'
                   AND x.posted_at > now() - interval '7 days'
                   AND NOT EXISTS (SELECT 1 FROM browser_flip f WHERE f.video_id = x.platform_post_id)""",
         )
         if not tik and not yts:
             return out
         with browser.session(headless) as ctx:
-            from clipping.browserpost import youtube_flip
+            from clipping.browserpost import youtube_flip, youtube_web
 
             posters = _posters()
             for r in tik:
@@ -121,6 +124,15 @@ def run_once(headless: bool | None = None) -> dict:
                     )
                     _mark_signed_out(c, plat, False)
                     out[plat] = out.get(plat, 0) + 1
+                except youtube_web.DailyLimit as e:
+                    log.warning("browser poster: %s; YouTube pauses for 24 h", e)
+                    c.execute(
+                        "UPDATE account SET paused_until = now() + interval '24 hours' WHERE id=%s",
+                        (r["account_id"],),
+                    )
+                    c.execute(
+                        "DELETE FROM community_publish WHERE id=%s", (r["id"],)
+                    )  # posted after the pause
                 except browser.NotSignedIn:
                     _mark_signed_out(c, plat, True)
                     c.execute("DELETE FROM community_publish WHERE id=%s", (r["id"],))  # retried after login
