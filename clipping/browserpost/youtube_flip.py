@@ -21,8 +21,11 @@ def flip(ctx, video_id: str) -> str:
         page.get_by_label("Edit video visibility status").click()
         page.locator("tp-yt-paper-radio-button[name='PUBLIC']").click()
         page.locator("ytcp-button#save-button:visible").click()  # the dialog's "Done"
-        page.locator("ytcp-button#save").click()
-        page.get_by_text("Changes saved").first.wait_for(timeout=30_000)
+        page.wait_for_timeout(800)  # Save only takes the change once the dialog has closed
+        with page.expect_response(lambda r: "metadata_update" in r.url, timeout=30_000) as resp:
+            page.locator("ytcp-button#save:not([disabled])").click()
+        if "UPDATE_SUCCESS" not in resp.value.text():
+            raise RuntimeError("YouTube did not accept the change")
         return "public"
     finally:
         page.close()
