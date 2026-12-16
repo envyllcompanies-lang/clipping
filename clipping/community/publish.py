@@ -267,10 +267,9 @@ def _fail(c, row: dict, e: Exception) -> None:
 
 
 def run(c: psycopg.Connection, now: dt.datetime | None = None) -> dict:
+    from clipping.browserpost import runner
     from clipping.core import tunnel
     from clipping.publish import registry
-
-    from clipping.browserpost import runner
 
     bp = set(runner.active(c))  # posted through the browser this pass; the rest through their APIs
     ensure_tables(c)
