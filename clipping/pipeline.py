@@ -990,3 +990,11 @@ def nightly_backtests(c: psycopg.Connection) -> None:
     db.set_flag(c, "backtests_last_run", time.time())
     real.build_recent(c)
     harness.run_all()
+
+
+@periodic("server", "browser_poster", 60)
+def browser_poster(c: psycopg.Connection) -> None:
+    """TikTok uploads and YouTube Private-to-Public flips through a signed-in browser (no API audit, no AI)."""
+    from clipping.browserpost import runner
+
+    runner.kick()
